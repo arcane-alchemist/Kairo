@@ -218,7 +218,7 @@ test('local publishing uses real public storage URLs and validates their metadat
  const f=fixture('http://localhost:8787');t.after(()=>f.sqlite.close());f.env.MEDIA_BASE_URL='https://art.r2.dev/';const cookie=await f.login(f.organizer);
  const media=await(await f.request('/artwork',{name:'Community event',description:'A day of community',role:'Attendee'},cookie)).json();
  assert(media.uri.startsWith('https://art.r2.dev/metadata/'));assert(media.image.startsWith('https://art.r2.dev/art/'));
- t.mock.method(globalThis,'fetch',async uri=>Response.json(JSON.parse(f.objects.get(new URL(uri).pathname.slice(1)))));
+ t.mock.method(globalThis,'fetch',async uri=>uri===media.image?new Response(null,{headers:{'content-type':'image/svg+xml','content-length':'2300'}}):Response.json(JSON.parse(f.objects.get(new URL(uri).pathname.slice(1)))));
  const input={id:crypto.randomUUID(),title:'Community event',description:'A day of community',club:'Code club',category:'Technology',venue:'Hall A',approximateAttendees:20,eventStartsAt:f.seconds,eventEndsAt:f.seconds+100,mintStartsAt:f.seconds,mintEndsAt:f.seconds+3600,roleArtwork:[{role:'Attendee',cap:20,...media}]};
  const response=await f.request('/organizer/events',input,cookie);assert.equal(response.status,202,await response.clone().text());
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM chain_actions').get().n,1);

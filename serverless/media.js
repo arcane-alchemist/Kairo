@@ -38,8 +38,30 @@ export function displayMediaURL(value,env,requestUrl) {
  if(!value)return value;
  try {
   const url=new URL(value),site=new URL(env.SITE_ORIGIN||requestUrl);
+  if(url.username||url.password||url.search||url.hash)return value;
+  if(url.origin===env.LEGACY_MEDIA_ORIGIN && /^\/(art|video)\/[a-f0-9]{64}\.(png|jpg|svg|mp4|webm)$/.test(url.pathname))
+   return mediaBaseURL(env,requestUrl)+url.pathname.slice(1);
   const key=url.pathname.match(/^\/media\/((?:art|video)\/[a-f0-9]{64}\.(?:png|jpg|svg|mp4|webm))$/)?.[1];
   if(key&&url.origin===site.origin&&!url.search&&!url.hash)return mediaBaseURL(env,requestUrl)+key;
  }catch{}
  return value;
+}
+
+// Check the object wallets will load before freezing its URI on chain.
+export async function verifyBadgeImage(image,base,bucket,requestUrl) {
+ const key=image.startsWith(base)?image.slice(base.length):'';
+ const extension=key.match(/^art\/[a-f0-9]{64}\.(png|jpg|svg)$/)?.[1];
+ const type={png:'image/png',jpg:'image/jpeg',svg:'image/svg+xml'}[extension];
+ const mismatch=()=>new ServiceError('MEDIA_MISMATCH','Badge artwork is missing or has the wrong image type. Upload the design again.','media');
+ if(!type)throw mismatch();
+ const object=await bucket.head(key);
+ if(!object?.size||object.httpMetadata?.contentType!==type)throw mismatch();
+ if(new URL(base).origin===requestUrl.origin)return;
+ let response;
+ try {
+  response=await fetch(image,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(8000)});
+ }catch{
+  throw new ServiceError('MEDIA_UNREACHABLE','Unable to check the public badge image. Retry before publishing.','media');
+ }
+ if(!response.ok||response.headers.get('content-type')?.split(';')[0]!==type||response.headers.get('content-length')==='0')throw mismatch();
 }

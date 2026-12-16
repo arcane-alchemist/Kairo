@@ -1,0 +1,8 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'college.kairo.wallet'
+version = '1.0.0'
+android { namespace "college.kairo.wallet"; defaultConfig { versionName "1.0.0"; versionCode 1; minSdk 28 } }
+dependencies { implementation("io.privy:privy-core:0.20.1") }

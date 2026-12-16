@@ -64,3 +64,14 @@ test('wrong public routes and non-JSON responses fail with actionable media erro
  mock.mock.mockImplementation(async()=>new Response('<html>Sign in</html>'));
  await assert.rejects(verifyPublicMetadata('https://art.test/metadata/badge.json',{},response=>response.json()),{code:'MEDIA_MISMATCH'});
 });
+
+test('only trusted legacy artwork is mirrored through the current public media route',()=>{
+ const env={LEGACY_MEDIA_ORIGIN:'https://archive.r2.dev',MEDIA_BASE_URL:'https://kairo.test/media/'};
+ for(const ext of ['jpg','png','svg']){
+  const path='art/'+'1'.repeat(64)+'.'+ext;
+  const image=env.LEGACY_MEDIA_ORIGIN+'/'+path;
+  assert.equal(displayMediaURL(image,env,'https://kairo.test'),env.MEDIA_BASE_URL+path);
+  for(const other of [image+'?x',image.replace('archive','another'),image.replace('art/','metadata/')])
+   assert.equal(displayMediaURL(other,env,'https://kairo.test'),other);
+ }
+});

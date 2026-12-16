@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {formatEther,Wallet,getAddress,ZeroAddress} from 'ethers';
-import {mediaBaseURL,verifyPublicMetadata} from './media.js';
-import {qrToken,validQR,randomToken,csv,parseRecipients} from './claims.js';
+import {mediaBaseURL,verifyPublicMetadata,verifyBadgeImage} from './media.js';
+import {qrToken,validQR,rotatingQRToken,parseAndVerifyRotatingQR,signNfcChallenge,parseAndVerifyNfcChallenge,randomToken,csv,parseRecipients} from './claims.js';
 import {checkConfig} from './health.js';
 const now=()=>Math.floor(Date.now()/1000);
 const json=(value,status=200)=>Response.json(value,{status});
@@ -57,6 +57,7 @@ export async function domainRoutes(request,env,chainFactory,helpers) {
    if(!/^metadata\/[a-f0-9]{64}\.json$/.test(key))throw new HttpError(400,'Upload or generate each badge first');
    const object=await env.MEDIA.get(key),metadata=object&&await object.json();
    if(!metadata||metadata.name!==input.title||metadata.description!==input.description||metadata.image!==art.image||metadata.animation_url!==art.animationUrl||!metadata.attributes?.some(t=>t.trait_type==='Role'&&t.value===art.role))throw new HttpError(409,'Badge differs from its frozen metadata');
+   await verifyBadgeImage(art.image,artworkBase,env.MEDIA,url);
    if(new URL(artworkBase).origin!==url.origin)await verifyPublicMetadata(art.uri,metadata,body);
   }));
   const chain=await chainFactory(env);await chain.assertReady();
@@ -146,7 +147,73 @@ export async function domainRoutes(request,env,chainFactory,helpers) {
   const id=idSchema.parse(qr[1]),wallet=await user(request,env),event=await owner(id,wallet);
   if(JSON.parse(event.roles)[0].toLowerCase()!=='attendee')throw new HttpError(409,'Walk-in QR is for the Attendee role');
   await eligibility(event,await chainFactory(env));
+  const activeSession=await env.DB.prepare("SELECT * FROM attendance_sessions WHERE event_id=? AND kind='QR' AND active=1 AND expires_at>? ORDER BY created_at DESC LIMIT 1").bind(id,now()).first();
+  if(activeSession) {
+   const rot=activeSession.rotation_seconds,t=now(),slotExpiresAt=(Math.floor(t/rot)+1)*rot;
+   return json({token:await rotatingQRToken(env.QR_HMAC_SECRET,id,activeSession.id,rot,activeSession.nonce,t),sessionId:activeSession.id,rotationSeconds:rot,expiresAt:slotExpiresAt,sessionExpiresAt:activeSession.expires_at,active:true});
+  }
   return json({token:await qrToken(env.QR_HMAC_SECRET,id),expiresAt:(Math.floor(now()/30)+2)*30});
+ }
+ const qrSession=path.match(/^\/api\/events\/(\d+)\/qr\/session(\/stop)?$/);
+ if(qrSession) {
+  const id=idSchema.parse(qrSession[1]),wallet=await user(request,env),event=await owner(id,wallet);
+  if(qrSession[2]&&post) {
+   await env.DB.prepare("UPDATE attendance_sessions SET active=0,stopped_at=? WHERE event_id=? AND kind='QR' AND active=1").bind(now(),id).run();
+   return json({active:false});
+  }
+  if(!env.QR_HMAC_SECRET)throw new HttpError(503,'QR signing secret is not configured');
+  if(JSON.parse(event.roles)[0].toLowerCase()!=='attendee')throw new HttpError(409,'Walk-in QR is for the Attendee role');
+  if(request.method==='GET') {
+   const row=await env.DB.prepare("SELECT * FROM attendance_sessions WHERE event_id=? AND kind='QR' AND active=1 AND expires_at>? ORDER BY created_at DESC LIMIT 1").bind(id,now()).first();
+   if(!row)return json({active:false});
+   const t=now(),rot=row.rotation_seconds,slotExpiresAt=(Math.floor(t/rot)+1)*rot;
+   return json({active:true,sessionId:row.id,rotationSeconds:rot,expiresAt:row.expires_at,slotExpiresAt,token:await rotatingQRToken(env.QR_HMAC_SECRET,id,row.id,rot,row.nonce,t)});
+  }
+  if(post) {
+   await eligibility(event,await chainFactory(env));
+   const defaultRot=Math.max(5,Math.min(120,Number(env.QR_ROTATION_SECONDS||15)));
+   const input=z.object({rotationSeconds:z.number().int().min(5).max(120).optional(),durationSeconds:z.number().int().min(60).max(86400).optional()}).strict().parse(await body(request));
+   const rot=input.rotationSeconds??defaultRot,dur=input.durationSeconds??3600,t=now(),sessionId=crypto.randomUUID(),nonce=randomToken(),expiresAt=t+dur;
+   await env.DB.batch([
+    env.DB.prepare("UPDATE attendance_sessions SET active=0,stopped_at=? WHERE event_id=? AND kind='QR' AND active=1").bind(t,id),
+    env.DB.prepare("INSERT INTO attendance_sessions(id,event_id,kind,rotation_seconds,nonce,active,expires_at,created_by,created_at) VALUES(?,?,'QR',?,?,1,?,?,?)").bind(sessionId,id,rot,nonce,expiresAt,wallet,t)
+   ]);
+   const slotExpiresAt=(Math.floor(t/rot)+1)*rot;
+   return json({active:true,sessionId,rotationSeconds:rot,expiresAt,slotExpiresAt,token:await rotatingQRToken(env.QR_HMAC_SECRET,id,sessionId,rot,nonce,t)},201);
+  }
+ }
+ const nfcSession=path.match(/^\/api\/events\/(\d+)\/nfc\/(session|challenge)(\/stop)?$/);
+ if(nfcSession) {
+  const id=idSchema.parse(nfcSession[1]),wallet=await user(request,env),event=await owner(id,wallet);
+  if(nfcSession[3]&&post) {
+   await env.DB.prepare("UPDATE attendance_sessions SET active=0,stopped_at=? WHERE event_id=? AND kind='NFC' AND active=1").bind(now(),id).run();
+   return json({active:false});
+  }
+  if(!env.QR_HMAC_SECRET)throw new HttpError(503,'Attendance signing secret is not configured');
+  if(JSON.parse(event.roles)[0].toLowerCase()!=='attendee')throw new HttpError(409,'NFC attendance is for the Attendee role');
+  const formatNfc=async row=>({active:true,sessionId:row.id,expiresAt:row.expires_at,challenge:await signNfcChallenge(env.QR_HMAC_SECRET,id,row.id,row.expires_at,row.nonce),ndefUri:`kairo://nfc?c=${encodeURIComponent(await signNfcChallenge(env.QR_HMAC_SECRET,id,row.id,row.expires_at,row.nonce))}`});
+  if(nfcSession[2]==='session'&&request.method==='GET') {
+   const row=await env.DB.prepare("SELECT * FROM attendance_sessions WHERE event_id=? AND kind='NFC' AND active=1 AND expires_at>? ORDER BY created_at DESC LIMIT 1").bind(id,now()).first();
+   return json(row?await formatNfc(row):{active:false});
+  }
+  if(nfcSession[2]==='session'&&post) {
+   await eligibility(event,await chainFactory(env));
+   const input=z.object({durationSeconds:z.number().int().min(60).max(86400).optional()}).strict().parse(await body(request));
+   const t=now(),sessionId=crypto.randomUUID(),nonce=randomToken(),expiresAt=t+(input.durationSeconds??3600);
+   await env.DB.batch([
+    env.DB.prepare("UPDATE attendance_sessions SET active=0,stopped_at=? WHERE event_id=? AND kind='NFC' AND active=1").bind(t,id),
+    env.DB.prepare("INSERT INTO attendance_sessions(id,event_id,kind,rotation_seconds,nonce,active,expires_at,created_by,created_at) VALUES(?,?,'NFC',0,?,1,?,?,?)").bind(sessionId,id,nonce,expiresAt,wallet,t)
+   ]);
+   const row={id:sessionId,expires_at:expiresAt,nonce};
+   return json(await formatNfc(row),201);
+  }
+  if(nfcSession[2]==='challenge'&&post) {
+   const row=await env.DB.prepare("SELECT * FROM attendance_sessions WHERE event_id=? AND kind='NFC' AND active=1 AND expires_at>? ORDER BY created_at DESC LIMIT 1").bind(id,now()).first();
+   if(!row)throw new HttpError(409,'Start an NFC attendance session first');
+   const nonce=randomToken();
+   await env.DB.prepare('UPDATE attendance_sessions SET nonce=? WHERE id=?').bind(nonce,row.id).run();
+   return json(await formatNfc({...row,nonce}));
+  }
  }
  const linkList=path.match(/^\/api\/events\/(\d+)\/links$/);
  if(linkList) {
@@ -258,7 +325,7 @@ export async function domainRoutes(request,env,chainFactory,helpers) {
    input=direct?z.object({wallet:z.string().trim().refine(value=>{try{return getAddress(value)!==ZeroAddress;}catch{return false;}},'Enter a valid nonzero Ethereum address')}).strict().parse(await body(request)):{};
    wallet=poapRequest?.wallet||getAddress(input.wallet);
   } else {
-   wallet=await user(request,env);input=z.object({permanentConsent:z.literal(true),publicLink:z.boolean().optional(),qr:z.string().max(150).optional(),token:z.string().regex(/^[a-f0-9]{32}$/).optional()}).strict().parse(await body(request));
+   wallet=await user(request,env);input=z.object({permanentConsent:z.literal(true),publicLink:z.boolean().optional(),qr:z.string().max(300).optional(),nfcChallenge:z.string().max(300).optional(),token:z.string().regex(/^[a-f0-9]{32}$/).optional()}).strict().parse(await body(request));
   }
   let link;
   if(redemption) {
@@ -267,7 +334,23 @@ export async function domainRoutes(request,env,chainFactory,helpers) {
   }
   const id=link?.event_id||idSchema.parse((direct||decision||claim)[1]),event=await env.DB.prepare('SELECT * FROM events WHERE id=?').bind(id).first();
   const chain=await chainFactory(env),onchain=await eligibility(event,chain);
-  if(!actor&&!link&&!input.publicLink&&(!env.QR_HMAC_SECRET||JSON.parse(event.roles)[0].toLowerCase()!=='attendee'||!await validQR(env.QR_HMAC_SECRET,id,input.qr)))throw new HttpError(403,'Walk-in QR expired or invalid. Scan the live screen again');
+  if(!actor&&!link&&!input.publicLink) {
+   if(input.nfcChallenge) {
+    if(!env.QR_HMAC_SECRET||JSON.parse(event.roles)[0].toLowerCase()!=='attendee')throw new HttpError(403,'NFC attendance is unavailable for this role');
+    const parsedNfc=await parseAndVerifyNfcChallenge(env.QR_HMAC_SECRET,id,input.nfcChallenge);
+    if(!parsedNfc)throw new HttpError(403,'NFC attendance challenge expired or invalid. Tap the organizer tag again');
+    const nfcSession=await env.DB.prepare("SELECT id FROM attendance_sessions WHERE id=? AND event_id=? AND kind='NFC' AND active=1 AND expires_at>? AND nonce=?").bind(parsedNfc.sessionId,id,now(),parsedNfc.nonce).first();
+    if(!nfcSession)throw new HttpError(403,'NFC attendance session is inactive or expired');
+   } else if(input.qr?.startsWith('qr.')) {
+    if(!env.QR_HMAC_SECRET||JSON.parse(event.roles)[0].toLowerCase()!=='attendee')throw new HttpError(403,'Rotating QR is unavailable for this role');
+    const parts=input.qr.split('.');
+    const sessionId=parts[2];
+    const qrSession=sessionId?await env.DB.prepare("SELECT * FROM attendance_sessions WHERE id=? AND event_id=? AND kind='QR' AND active=1 AND expires_at>?").bind(sessionId,id,now()).first():null;
+    if(!qrSession||!await parseAndVerifyRotatingQR(env.QR_HMAC_SECRET,id,input.qr,qrSession.rotation_seconds))throw new HttpError(403,'Walk-in QR expired or invalid. Scan the live screen again');
+   } else if(!env.QR_HMAC_SECRET||JSON.parse(event.roles)[0].toLowerCase()!=='attendee'||!await validQR(env.QR_HMAC_SECRET,id,input.qr)) {
+    throw new HttpError(403,'Walk-in QR expired or invalid. Scan the live screen again');
+   }
+  }
   if(await chain.token(id,wallet)!=='0')throw new HttpError(409,'This wallet already minted this role');
   const previous=await env.DB.prepare('SELECT id FROM claims WHERE event_id=? AND wallet=? COLLATE NOCASE').bind(id,wallet).first();
   const ticket=previous?.id||crypto.randomUUID(),attempt=crypto.randomUUID(),timestamp=now();
@@ -305,6 +388,13 @@ export async function domainRoutes(request,env,chainFactory,helpers) {
    await wake();return json({status:'pending'},202);
   }
   if(row.wallet.toLowerCase()!==wallet.toLowerCase())await owner(row.event_id,wallet);
+  if(row.status==='confirmed') {
+   row.contractAddress=null;
+   try {
+    const chain=await chainFactory(env);
+    row.contractAddress=await chain.claimContract(row.event_id,row.wallet,row.token_id);
+   } catch { /* Keep the receipt available during RPC outages. Import from the verified gallery instead. */ }
+  }
   return json(row);
  }
  const stats=path.match(/^\/api\/events\/(\d+)\/(dashboard|transactions|export)$/);

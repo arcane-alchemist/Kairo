@@ -36,7 +36,20 @@ async function body(request, max = 16384) {
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
   try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
+const mobileStatement = 'Sign in to Kairo and stay signed in on this device until you sign out.';
+const newToken = () => crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+const privateJson = data => Response.json(data, { headers: { 'cache-control': 'no-store' } });
+
 async function user(request, env) {
+  const authorization = request.headers.get('authorization');
+  if (authorization) {
+    const token = authorization.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+    const session = token && await env.DB.prepare(
+      'SELECT wallet FROM mobile_sessions WHERE access_hash=? AND access_expires_at>?'
+    ).bind(await digest(token), now()).first();
+    if (!session) throw new HttpError(401, 'Mobile session expired');
+    return session.wallet;
+  }
   const cookie = request.headers.get('cookie')?.match(/(?:^|;\s*)kairo_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (!cookie) throw new HttpError(401, 'Use Connect wallet in the header to sign in');
   const session = await env.DB.prepare('SELECT wallet FROM sessions WHERE hash=? AND expires_at>?').bind(await digest(cookie), now()).first();
@@ -69,10 +82,23 @@ export function createHandler(chainFactory = connectChain) {
       if (path.startsWith('/media/')) {
         const key = path.slice(7);
         if (!/^(art|video|metadata)\/[a-f0-9]{64}\.(png|jpg|svg|mp4|webm|json)$/.test(key)) throw new HttpError(404, 'Not found');
-        const object = await env.MEDIA.get(key);
+        const headers = {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Range',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
+        };
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+        if (!['GET', 'HEAD'].includes(request.method)) throw new HttpError(405, 'Read-only media');
+        const object = request.method === 'HEAD' ? await env.MEDIA.head(key) : await env.MEDIA.get(key);
         if (!object) throw new HttpError(404, 'Not found');
-        return new Response(object.body, { headers: { 'content-type': object.httpMetadata.contentType,
-          'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', ...(key.endsWith('.svg') ? {'content-security-policy':SVG_POLICY} : {}) } });
+        return new Response(request.method === 'HEAD' ? null : object.body, { headers: {
+          ...headers,
+          'content-type': object.httpMetadata.contentType,
+          'cache-control': 'public, max-age=31536000, immutable',
+          'x-content-type-options': 'nosniff',
+          ...(key.endsWith('.svg') ? {'content-security-policy':SVG_POLICY} : {}),
+        } });
       }
       if (!path.startsWith('/api/')) return await env.ASSETS.fetch(request);
       if (request.method !== 'GET') {
@@ -87,6 +113,7 @@ export function createHandler(chainFactory = connectChain) {
         return json({chainId, chainName:env.CHAIN_NAME, contractAddress:env.CONTRACT_ADDRESS,
           superAdminAddress:env.SUPER_ADMIN_ADDRESS, issuerAddress:env.ISSUER_ADDRESS || null, publicRpcUrl:env.PUBLIC_RPC_URL, explorerUrl:env.EXPLORER_URL,
           mediaBaseUrl:mediaBaseURL(env,url),categories, emailRetentionDays:Number(env.EMAIL_RETENTION_DAYS || 30), eventsPerDay:Number(env.EVENTS_PER_WALLET_PER_DAY || 5),
+          qrRotationSeconds:Math.max(5, Math.min(120, Number(env.QR_ROTATION_SECONDS || 15))),
           walletNetwork:{chainId:`0x${chainId.toString(16)}`,chainName:env.CHAIN_NAME,
             nativeCurrency:{name:'Sepolia Ether',symbol:'ETH',decimals:18},rpcUrls:[env.PUBLIC_RPC_URL],blockExplorerUrls:[env.EXPLORER_URL]}});
       }
@@ -97,8 +124,9 @@ export function createHandler(chainFactory = connectChain) {
       if (path === '/api/auth/challenge' && request.method === 'POST') {
         const id = crypto.randomUUID();
         const site = ['localhost','127.0.0.1','[::1]'].includes(url.hostname) ? url.origin : env.SITE_ORIGIN || url.origin;
-        const input = z.object({ wallet: address }).parse(await body(request));
-        const message = `${new URL(site).host} wants you to sign in with your Ethereum account:\n${input.wallet}\n\nSign in to Kairo.\n\nURI: ${site}\nVersion: 1\nChain ID: 11155111\nNonce: ${id.replaceAll('-', '')}\nIssued At: ${new Date().toISOString()}\nExpiration Time: ${new Date((now()+600)*1000).toISOString()}`;
+        const input = z.object({ wallet: address, mobile: z.boolean().optional() }).parse(await body(request));
+        const statement = input.mobile ? mobileStatement : 'Sign in to Kairo.';
+        const message = `${new URL(site).host} wants you to sign in with your Ethereum account:\n${input.wallet}\n\n${statement}\n\nURI: ${site}\nVersion: 1\nChain ID: 11155111\nNonce: ${id.replaceAll('-', '')}\nIssued At: ${new Date().toISOString()}\nExpiration Time: ${new Date((now()+600)*1000).toISOString()}`;
         await env.DB.prepare('INSERT INTO challenges VALUES(?,?,?)').bind(id, message, now() + 600).run();
         return json({ id, message });
       }
@@ -112,10 +140,29 @@ export function createHandler(chainFactory = connectChain) {
             wallet !== challenge.message.split('\n')[1]) throw new HttpError(401, 'Sign with the wallet that requested this session');
         const consumed = await env.DB.prepare('DELETE FROM challenges WHERE id=? RETURNING id').bind(input.id).first();
         if (!consumed) throw new HttpError(401, 'Sign-in request already used');
-        const token = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+        const token = newToken();
+        if (challenge.message.split('\n')[3] === mobileStatement) {
+          await env.DB.prepare('INSERT INTO mobile_sessions(refresh_hash,wallet) VALUES(?,?)')
+            .bind(await digest(token), wallet).run();
+          return privateJson({ wallet, refreshToken: token });
+        }
         await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(await digest(token), wallet, now() + 600).run();
         return new Response(JSON.stringify({ wallet }), { headers: { 'content-type': 'application/json',
           'set-cookie': `kairo_session=${token}; HttpOnly; SameSite=Strict; Path=/${url.protocol === 'https:' ? '; Secure' : ''}` } });
+      }
+      if (request.method === 'POST' && (path === '/api/auth/refresh' || path === '/api/auth/revoke')) {
+        const { refreshToken } = z.object({ refreshToken: z.string().regex(/^[a-f0-9]{64}$/) }).parse(await body(request));
+        const hash = await digest(refreshToken);
+        if (path === '/api/auth/revoke') {
+          await env.DB.prepare('DELETE FROM mobile_sessions WHERE refresh_hash=?').bind(hash).run();
+          return privateJson({});
+        }
+        const accessToken = newToken();
+        const row = await env.DB.prepare(
+          'UPDATE mobile_sessions SET access_hash=?, access_expires_at=? WHERE refresh_hash=? RETURNING wallet'
+        ).bind(await digest(accessToken), now() + 600, hash).first();
+        if (!row) throw new HttpError(401, 'Sign in again on this device');
+        return privateJson({ wallet: row.wallet, accessToken });
       }
       if (path === '/api/auth/me') {
         const wallet = await user(request, env);

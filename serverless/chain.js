@@ -95,6 +95,10 @@ export async function connectChain(env) {
       const cursors=pages.map(page=>page.nextCursor).filter(value=>value!==null);
       return {items:pages.flatMap(page=>page.items),total:pages.reduce((sum,page)=>sum+page.total,0),nextCursor:cursors.length?Math.max(...cursors):null};
     },
+    async claimContract(id,wallet,tokenId) {
+      const instance=await forEvent(id);
+      return String(await instance.tokenFor(id,wallet))===String(tokenId)?instance.target:null;
+    },
     async event(id) { return (await forEvent(id)).events(id); },
     async batchCompatible(id) { return Boolean((await contract.events(id)).cap); },
     async admin(wallet) { return wallet.toLowerCase()===(await contract.superAdmin()).toLowerCase() || contract.hasRole(await contract.PANEL_ADMIN_ROLE(), wallet); },

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kairo",
     "slug": "kairo-home",
-    "version": "1.1.0",
+    "version": "1.4.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -12,15 +12,31 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#e7ddf6",
+        "backgroundColor": "#1D1815",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "college.kairo.home",
+      "package": "college.kairo.nativeapp",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 2,
+      "versionCode": 6,
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.NFC"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "kairo"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ],
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
@@ -38,17 +54,31 @@
       "expo-router",
       "expo-font",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Kairo to scan rotating attendance QR codes."
+        }
+      ],
+      [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "Allow Kairo to scan and write NFC attendance tags."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
-          "backgroundColor": "#e7ddf6",
+          "backgroundColor": "#1D1815",
           "image": "./assets/splash-icon.png",
           "imageWidth": 160
         }
       ],
-      "./plugins/withKairoAndroid.cjs"
+      "./plugins/withKairoAndroid.cjs",
+      "expo-sharing",
+      ["expo-build-properties", {"android":{"minSdkVersion":28}}]
     ],
     "scheme": "kairo",
-    "backgroundColor": "#e7ddf6",
+    "backgroundColor": "#1D1815",
     "experiments": {
       "typedRoutes": true
     },
