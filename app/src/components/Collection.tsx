@@ -1,7 +1,7 @@
 import { useWalletStars } from './Stars';
 import { Pressable, WelcomeMark } from './Motion';
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { useKairo } from '../lib/kairo-context';
@@ -114,14 +114,25 @@ function Welcome({ browse }: { browse: (value: string) => void }) {
   const [input, setInput] = useState('');
   const [invalid, setInvalid] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const { connectMetaMask, walletBusy, walletStep, cancelConnection } = useKairo();
+  const { connectMetaMask, walletBusy, walletStep, walletAction, cancelConnection } = useKairo();
   const [failure, setFailure] = useState('');
+  async function signIn() {
+    Keyboard.dismiss();
+    setFailure('');
+    try {
+      await connectMetaMask();
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : 'Couldn’t connect. Try again.');
+    }
+  }
   function submit() {
+    if (walletBusy) return;
     const address = publicWallet(input);
     if (!address) {
       setInvalid(true);
       return;
     }
+    Keyboard.dismiss();
     browse(address);
   }
   return (
@@ -141,7 +152,7 @@ function Welcome({ browse }: { browse: (value: string) => void }) {
             Welcome to Kairo
           </Text>
           <Text style={[ui.body, { textAlign: 'center' }]}>
-            View a public collection or sign in to collect your own POAPs.
+            Enter a wallet address to explore its collection.
           </Text>
           <Text style={[ui.label, { marginTop: 16 }]}>Ethereum wallet address</Text>
           <TextInput
@@ -154,8 +165,10 @@ function Welcome({ browse }: { browse: (value: string) => void }) {
             value={input}
             returnKeyType="go"
             onSubmitEditing={submit}
+            editable={!walletBusy}
             onChangeText={(t) => {
               setInput(t);
+              setFailure('');
               setInvalid(false);
             }}
           />
@@ -165,7 +178,6 @@ function Welcome({ browse }: { browse: (value: string) => void }) {
             </Text>
           )}
           <KairoButton label="Continue" variant="accent" disabled={walletBusy} onPress={submit} />
-          <Text style={[ui.meta, { textAlign: 'center' }]}>Watch only. You’ll need to sign in to mint.</Text>
           <View style={[ui.row, { marginVertical: 6 }]}>
             <View style={ui.line} />
             <Text style={[ui.meta, { letterSpacing: 1 }]}>OR</Text>
@@ -177,21 +189,10 @@ function Welcome({ browse }: { browse: (value: string) => void }) {
             disabled={walletBusy}
             onPress={() => setSheet(true)}
           />
-          <Pressable
-            accessibilityRole="button"
-            disabled={walletBusy}
-            style={ui.link}
-            onPress={async () => {
-              setFailure('');
-              try {
-                await connectMetaMask();
-              } catch (e) {
-                setFailure(e instanceof Error ? e.message : 'Couldn’t connect. Try again.');
-              }
-            }}
-          >
+          <Pressable accessibilityRole="button" disabled={walletBusy} style={ui.link} onPress={signIn}>
             <Text style={ui.action}>{walletBusy ? walletStep : 'Use MetaMask Mobile'}</Text>
           </Pressable>
+          {walletAction && <KairoButton label={walletAction.label} onPress={walletAction.run} />}
           {walletStep && walletStep !== 'Verifying signature…' && (
             <KairoButton label="Cancel connection" variant="outline" onPress={cancelConnection} />
           )}

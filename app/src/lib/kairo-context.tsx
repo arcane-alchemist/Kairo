@@ -28,6 +28,7 @@ interface KairoContextValue {
   refreshAll: () => Promise<void>;
   connectMetaMask: () => Promise<string>;
   walletStep: string;
+  walletAction: { label: string; run: () => void } | null;
   cancelConnection: () => void;
   completePrivyAuth: (wallet: string) => Promise<void>;
   disconnectWallet: () => Promise<void>;
@@ -57,6 +58,7 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
   const authRevision = useRef(0);
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [walletAction, setWalletAction] = useState<KairoContextValue['walletAction']>(null);
   const [walletStep, setWalletStep] = useState('');
   const cancelRequest = useRef<null | (() => void)>(null);
   const mmHandle = useRef<WalletProviderHandle | null>(null);
@@ -119,7 +121,7 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
       }
     }, 15000);
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshAll();
+      if (state === 'active' && !cancelRequest.current) void refreshAll();
     });
     return () => {
       subscription.remove();
@@ -162,13 +164,25 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
   const createMobileClient = useCallback(
     (onError: (error: Error) => void) => {
       let active = true;
+      let report = onError;
+      let pendingSignature = false;
       const open = async (uri: string) => {
         if (!active) return;
         try {
           const link = metaMaskLink(uri);
+          if (pendingSignature && new URL(link).searchParams.has('id')) {
+            // Keep this SDK session link in memory only. Reopening it does not issue another personal_sign.
+            setWalletAction({
+              label: 'Reopen MetaMask request',
+              run: () => {
+                if (active && pendingSignature)
+                  void privy.openMetaMask(link).catch(() => report(new Error('Unlock MetaMask and retry.')));
+              },
+            });
+          }
           await privy.openMetaMask(link);
         } catch {
-          onError(new Error('Couldn’t open the MetaMask request. Unlock MetaMask, then retry.'));
+          report(new Error('Couldn’t open the MetaMask request. Unlock MetaMask, then retry.'));
         }
       };
       const client = createEVMClient({
@@ -194,6 +208,12 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
       });
       return {
         client,
+        signing: (pending: boolean) => {
+          pendingSignature = pending;
+        },
+        onFailure: (handler: (error: Error) => void) => {
+          report = handler;
+        },
         stop: () => {
           active = false;
         },
@@ -201,6 +221,26 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
     },
     [config?.publicRpcUrl],
   );
+
+  // Prepare the transport while login is visible. Only a user tap can request accounts.
+  const prepared = useRef<ReturnType<typeof createMobileClient> | null>(null);
+  useEffect(() => {
+    if (loadingInitial || session || walletBusy || mmHandle.current) return;
+    const mobile = createMobileClient(() => {});
+    prepared.current = mobile;
+    void mobile.client.catch(() => {
+      if (prepared.current === mobile) {
+        prepared.current = null;
+        mobile.stop();
+      }
+    });
+    return () => {
+      if (prepared.current !== mobile) return;
+      prepared.current = null;
+      mobile.stop();
+      void mobile.client.then((client) => client.disconnect()).catch(() => {});
+    };
+  }, [createMobileClient, loadingInitial, session, walletBusy]);
 
   const getOrCreateMetaMask = useCallback(async (): Promise<WalletProviderHandle> => {
     if (mmHandle.current) return mmHandle.current;
@@ -227,11 +267,12 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
       fail = reject;
     });
     cancelRequest.current = () => fail(new Error('Connection cancelled. You can retry.'));
-    const mobile = createMobileClient(fail);
-    const timer = setTimeout(
-      () => fail(new Error('MetaMask did not respond. Unlock it, then retry.')),
-      90000,
-    );
+    const mobile = prepared.current ?? createMobileClient(fail);
+    prepared.current = null;
+    mobile.onFailure(fail);
+    const timeout = () =>
+      setTimeout(() => fail(new Error('MetaMask did not respond. Unlock it, then retry.')), 90000);
+    let timer = timeout();
     let connected = false;
     try {
       const client = await Promise.race([mobile.client, failure]);
@@ -255,10 +296,34 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
         },
       };
       setWalletStep('Checking Sepolia…');
-      await Promise.race([ensureSepolia(handle), failure]);
-
-      const challenge = await Promise.race([kairoApi.authChallenge(wallet), failure]);
-      setWalletStep('Sign the login message in MetaMask');
+      const [challenge] = await Promise.race([
+        Promise.all([kairoApi.authChallenge(wallet), ensureSepolia(handle)]),
+        failure,
+      ]);
+      // A return intent can arrive after the connected event. Let the user initiate
+      // signing from the foreground so that a late return cannot hide the prompt.
+      clearTimeout(timer);
+      timer = timeout();
+      setWalletStep('Wallet connected. Sign a message to finish. No gas required.');
+      let continued = false;
+      await Promise.race([
+        new Promise<void>((resolve) => {
+          setWalletAction({
+            label: 'Sign message in MetaMask',
+            run: () => {
+              if (continued || !cancelRequest.current) return;
+              continued = true;
+              setWalletAction(null);
+              resolve();
+            },
+          });
+        }),
+        failure,
+      ]);
+      clearTimeout(timer);
+      timer = timeout();
+      mobile.signing(true);
+      setWalletStep('Approve the login message in MetaMask');
       const signature = await Promise.race([
         handle.request({
           method: 'personal_sign',
@@ -268,6 +333,8 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
       ]);
       clearTimeout(timer);
       cancelRequest.current = null;
+      mobile.signing(false);
+      setWalletAction(null);
       setWalletStep('Verifying signature…');
       await kairoApi.authVerify(challenge.id, String(signature), wallet);
       const me = await kairoApi.authMe();
@@ -292,6 +359,8 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
     } finally {
       clearTimeout(timer);
       cancelRequest.current = null;
+      mobile.signing(false);
+      setWalletAction(null);
       if (!connected) {
         mobile.stop();
         void mobile.client.then((client) => client.disconnect()).catch(() => {});
@@ -385,6 +454,7 @@ export function KairoProvider({ children }: { children: React.ReactNode }) {
         refreshAll,
         connectMetaMask,
         walletStep,
+        walletAction,
         cancelConnection: () => cancelRequest.current?.(),
         completePrivyAuth,
         disconnectWallet,

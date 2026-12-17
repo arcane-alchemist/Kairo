@@ -1,6 +1,6 @@
-import {Pressable} from '../../components/Motion';
+import { Pressable } from '../../components/Motion';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FlipInYRight, ZoomIn, useReducedMotion } from 'react-native-reanimated';
 import { BadgeSvg } from '../../components/KairoArt';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,7 +19,7 @@ export default function ClaimStatusScreen() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const event = events.find(e => e.id === Number(claim?.event_id || eventId));
+  const event = events.find((e) => e.id === Number(claim?.event_id || eventId));
   const reduced = useReducedMotion();
   const inFlight = useRef(false);
 
@@ -38,15 +38,31 @@ export default function ClaimStatusScreen() {
     }
   }, [ticketId]);
 
+  const done = claim?.status === 'confirmed' || claim?.status === 'failed';
   useEffect(() => {
-    if (claim?.status === 'confirmed' || claim?.status === 'failed') return;
-    const first = setTimeout(fetchStatus, 0);
-    const timer = setInterval(fetchStatus, 6000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
+    if (done) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    let attempts = 0;
+    const poll = async () => {
+      if (stopped || AppState.currentState !== 'active') return;
+      await fetchStatus();
+      if (stopped || AppState.currentState !== 'active') return;
+      clearTimeout(timer);
+      const delay = [2000, 3000, 4000, 5000][attempts++] ?? 6500;
+      timer = setTimeout(poll, delay + Math.random() * 600);
     };
-  }, [fetchStatus, claim?.status]);
+    void poll();
+    const sub = AppState.addEventListener('change', (state) => {
+      clearTimeout(timer);
+      if (state === 'active') void poll();
+    });
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [fetchStatus, done]);
 
   const importContract = claim?.contractAddress;
   const txUrl =
@@ -75,8 +91,13 @@ export default function ClaimStatusScreen() {
                 {event?.image ? <EventArtwork uri={event.image} size={168} /> : <BadgeSvg size={168} />}
               </Animated.View>
             </View>
-            <Animated.View entering={reduced ? undefined : FadeInDown.delay(350).duration(300)} style={styles.receipt}>
-              <Text accessibilityLiveRegion="polite" style={styles.title}>Badge collected</Text>
+            <Animated.View
+              entering={reduced ? undefined : FadeInDown.delay(350).duration(300)}
+              style={styles.receipt}
+            >
+              <Text accessibilityLiveRegion="polite" style={styles.title}>
+                Badge collected
+              </Text>
               <Text style={styles.eventTitle}>{event?.title || `Event #${claim.event_id}`}</Text>
               <Text style={styles.body}>Token #{claim.token_id} confirmed on Sepolia.</Text>
             </Animated.View>
@@ -113,12 +134,20 @@ export default function ClaimStatusScreen() {
           </View>
         ) : (
           <View style={styles.card}>
-            <StatusPill label={claim?.status === 'submitted' ? 'Confirming on-chain' : 'Queued'} tone="warning" />
+            <StatusPill
+              label={claim?.status === 'submitted' ? 'Confirming on-chain' : 'Queued'}
+              tone="warning"
+            />
             <Text style={styles.title}>Minting your POAP…</Text>
             <Text style={styles.body}>
-              The Kairo relayer is sponsoring gas and confirming your transaction on Sepolia. This screen updates automatically.
+              The Kairo relayer is sponsoring gas and confirming your transaction on Sepolia. This screen
+              updates automatically.
             </Text>
-            {error ? <ErrorBanner message={error} onRetry={fetchStatus} /> : <LoadingBlock label="Waiting for confirmation…" />}
+            {error ? (
+              <ErrorBanner message={error} onRetry={fetchStatus} />
+            ) : (
+              <LoadingBlock label="Waiting for confirmation…" />
+            )}
             <KairoButton label="Refresh status" variant="light" onPress={fetchStatus} />
           </View>
         )}
@@ -147,7 +176,15 @@ const styles = StyleSheet.create({
   },
   title: { fontFamily: FONTS.headingBold, fontSize: 28, letterSpacing: -0.8, color: COLORS.ink },
   artWrap: { alignItems: 'center', justifyContent: 'center', minHeight: 218 },
-  halo: { position: 'absolute', width: 208, height: 208, borderRadius: 104, backgroundColor: COLORS.lavender, borderWidth: 10, borderColor: COLORS.bg },
+  halo: {
+    position: 'absolute',
+    width: 208,
+    height: 208,
+    borderRadius: 104,
+    backgroundColor: COLORS.lavender,
+    borderWidth: 10,
+    borderColor: COLORS.bg,
+  },
   receipt: { alignItems: 'center', gap: SPACING.sm, paddingBottom: SPACING.md },
   eventTitle: { fontFamily: FONTS.headingSemi, fontSize: 20, color: COLORS.ink },
   body: { fontFamily: FONTS.body, fontSize: 14, lineHeight: 20, color: COLORS.muted },

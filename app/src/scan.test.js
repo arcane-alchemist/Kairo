@@ -20,3 +20,13 @@ test('scanner accepts Worker challenges and binds links to their event and origi
   assert.equal(parseScan(site + '/?drop=4', site).kind, 'event');
   assert.equal(parseScan(site + '/#redeem/' + nonce, site).kind, 'redeem');
 });
+
+test('event link review accepts Kairo event links and rejects unrelated destinations', () => {
+  const site = 'https://kairo.test';
+  for (const link of [site + '/#drop/12', site + '/drop/12', 'kairo://drop/12']) {
+    assert.deepEqual(parseScan(link, site), { kind: 'event', eventId: 12 });
+  }
+  for (const link of [site + '/#drop/0', site + '/#drop/4?qr=bad', 'https://example.org/#drop/12']) {
+    assert.equal(parseScan(link, site), null);
+  }
+});

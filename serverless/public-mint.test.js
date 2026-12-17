@@ -33,3 +33,29 @@ test('approval, signed-in participant minting and confirmation work without any 
  assert.equal(receipt.status,'confirmed');assert.equal(receipt.token_id,'17');assert.equal(receipt.wallet,f.participant.address);
  assert.equal((await f.request('/events/1/claim',input,cookie)).status,409);
 });
+
+test('early receipt polls do not rebroadcast or re-sign a pending transaction', async t => {
+ const { mintNext } = await import('./mint.js');
+ const f = fixture();
+ t.after(() => f.sqlite.close());
+ const cookie = await f.login(f.participant);
+ const claim = await f.request('/events/1/claim', {publicLink:true, permanentConsent:true}, cookie);
+ assert.equal(claim.status, 202);
+ let broadcasts = 0, signatures = 0, confirmed = false;
+ f.chain.signMint = async () => {
+   signatures++;
+   return {raw:'signed',hash:'0xmint'};
+ };
+ f.chain.broadcast = async () => { broadcasts++; };
+ f.chain.receipt = async () => confirmed ? {status:1} : null;
+ f.chain.token = async () => confirmed ? '42' : '0';
+ await mintNext(f.DB, f.chain);
+ await mintNext(f.DB, f.chain);
+ assert.equal(broadcasts, 1);
+ assert.equal(f.sqlite.prepare('SELECT status FROM jobs').get().status, 'submitted');
+ confirmed = true;
+ await mintNext(f.DB, f.chain);
+ assert.equal(signatures, 1);
+ assert.equal(broadcasts, 1);
+ assert.equal(f.sqlite.prepare('SELECT status FROM jobs').get().status, 'confirmed');
+});

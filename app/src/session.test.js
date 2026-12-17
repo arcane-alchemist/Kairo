@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-test('cookie-only Worker restores while valid, survives a network error and stops on logout', async t => {
+test('cookie-only Worker restores while valid, survives a network error and stops on logout', async (t) => {
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (name !== 'expo-secure-store') return next(name, context);
@@ -33,5 +33,35 @@ test('cookie-only Worker restores while valid, survives a network error and stop
   assert.equal((await reopened.authMe()).wallet, wallet);
   await reopened.authLogout();
   await assert.rejects(reopened.authMe(), { status: 401 });
-  assert.deepEqual(requests, ['verify','me','me','logout'].map(path => ['/api/auth/' + path, 'include', undefined]));
+  assert.deepEqual(
+    requests,
+    ['verify', 'me', 'me', 'me', 'me', 'logout'].map((path) => ['/api/auth/' + path, 'include', undefined]),
+  );
+});
+
+test('DNS errors recover on sign-in, never replay a mint, and do not leak native exceptions', async (t) => {
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (name !== 'expo-secure-store') return next(name, context);
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent("export const getItemAsync=async()=> 'http-only'"),
+      };
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { apiRequest } = await import('./lib/api.ts?dns');
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    attempts++;
+    if (attempts !== 2) throw new TypeError('java.net.UnknownHostException: Unable to resolve host');
+    return Response.json({ id: 'ok' });
+  });
+  assert.equal((await apiRequest('/auth/challenge', { body: {} })).id, 'ok');
+  assert.equal(attempts, 2);
+  await assert.rejects(
+    apiRequest('/events/1/claim', { body: {} }),
+    (e) => e.code === 'DNS_ERROR' && !e.message.includes('java.net'),
+  );
+  assert.equal(attempts, 3);
 });

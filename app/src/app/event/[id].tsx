@@ -1,6 +1,6 @@
-import {Pressable,Reveal} from '../../components/Motion';
+import { Pressable, Reveal } from '../../components/Motion';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { EventArtwork } from '../../components/EventCard';
@@ -9,20 +9,23 @@ import { WalletSheet } from '../../components/WalletSheet';
 import { kairoApi } from '../../lib/api';
 import { useKairo } from '../../lib/kairo-context';
 import { eventState, formatDate, formatTime } from '../../lib/student-model';
-import type { KairoEvent, PoapRequestRow } from '../../lib/types';
+import type { KairoEvent } from '../../lib/types';
 import { COLORS, FONTS, RADIUS, SPACING } from '../../theme/tokens';
 
 export default function EventDetailScreen() {
-  const { id, qr: qrParam, nfc: nfcParam } = useLocalSearchParams<{ id: string; qr?: string; nfc?: string }>();
+  const {
+    id,
+    qr: qrParam,
+    nfc: nfcParam,
+  } = useLocalSearchParams<{ id: string; qr?: string; nfc?: string }>();
   const eventId = Number(id);
   const { events, session, showToast } = useKairo();
 
-  const [event, setEvent] = useState<KairoEvent | null>(() => events.find(e => e.id === eventId) || null);
+  const [event, setEvent] = useState<KairoEvent | null>(() => events.find((e) => e.id === eventId) || null);
   const [loading, setLoading] = useState(!event);
   const [error, setError] = useState('');
-  const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [myRequest, setMyRequest] = useState<PoapRequestRow | null>(null);
+
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
@@ -54,10 +57,10 @@ export default function EventDetailScreen() {
     if (!Number.isFinite(eventId) || eventId <= 0) return;
     kairoApi
       .getEvent(eventId)
-      .then(data => {
+      .then((data) => {
         if (active) setEvent(data);
       })
-      .catch(err => {
+      .catch((err) => {
         if (active) setError(err?.message || 'Event unavailable.');
       })
       .finally(() => {
@@ -68,27 +71,13 @@ export default function EventDetailScreen() {
     };
   }, [eventId]);
 
-  useEffect(() => {
-    let active = true;
-    if (!session || !Number.isFinite(eventId)) return;
-    kairoApi
-      .getEventRequests(eventId, 0, true)
-      .then(res => {
-        if (active) setMyRequest(res.rows[0] || null);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [session, eventId]);
-
   const siblingRoles = useMemo(() => {
     if (!event?.groupId) return [];
-    return events.filter(item => item.groupId === event.groupId);
+    return events.filter((item) => item.groupId === event.groupId);
   }, [events, event]);
 
   const isOwnerOrAdmin = Boolean(
-    session && event && (session.admin || event.organizer.toLowerCase() === session.wallet.toLowerCase())
+    session && event && (session.admin || event.organizer.toLowerCase() === session.wallet.toLowerCase()),
   );
 
   const mintEnded = Boolean(event?.mintEndsAt && nowSec > event.mintEndsAt);
@@ -100,38 +89,12 @@ export default function EventDetailScreen() {
       setWalletSheetOpen(true);
       return;
     }
-    if (!consent) {
-      showToast('Confirm permanent collectible consent first.');
-      return;
-    }
     setSubmitting(true);
     try {
       const res = await kairoApi.claimEvent(event.id, { permanentConsent: true, ...payload });
       router.replace(`/claim/${res.ticket}?eventId=${event.id}`);
     } catch (err: any) {
       showToast(err?.message || 'Could not queue mint.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRequestPoap = async () => {
-    if (!event) return;
-    if (!session) {
-      setWalletSheetOpen(true);
-      return;
-    }
-    if (!consent) {
-      showToast('Confirm permanent collectible consent first.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const req = await kairoApi.requestPoap(event.id);
-      setMyRequest(req);
-      showToast('POAP request submitted for super-admin review.');
-    } catch (err: any) {
-      showToast(err?.message || 'Could not submit request.');
     } finally {
       setSubmitting(false);
     }
@@ -158,7 +121,9 @@ export default function EventDetailScreen() {
         ) : (
           <>
             <View style={styles.artStage}>
-              <Reveal art><EventArtwork uri={event.image} size={190} /></Reveal>
+              <Reveal art>
+                <EventArtwork uri={event.image} size={190} />
+              </Reveal>
             </View>
 
             <View style={styles.pillRow}>
@@ -177,13 +142,15 @@ export default function EventDetailScreen() {
               <View style={styles.rolesSection}>
                 <Text style={styles.metaLabel}>ROLES IN THIS EVENT</Text>
                 <View style={styles.pillRow}>
-                  {siblingRoles.map(roleEv => (
+                  {siblingRoles.map((roleEv) => (
                     <Pressable
                       key={roleEv.id}
                       onPress={() => router.replace(`/event/${roleEv.id}`)}
                       style={[styles.roleChip, roleEv.id === event.id && styles.roleChipActive]}
                     >
-                      <Text style={[styles.roleChipText, roleEv.id === event.id && styles.roleChipTextActive]}>
+                      <Text
+                        style={[styles.roleChipText, roleEv.id === event.id && styles.roleChipTextActive]}
+                      >
                         {roleEv.roles[0]}
                       </Text>
                     </Pressable>
@@ -195,18 +162,23 @@ export default function EventDetailScreen() {
             <View style={styles.metaCard}>
               <View style={styles.metaItem}>
                 <Text style={styles.metaLabel}>VENUE</Text>
-                <Text style={styles.metaVal}>{event.venue}{event.campus ? ` · ${event.campus}` : ''}</Text>
+                <Text style={styles.metaVal}>
+                  {event.venue}
+                  {event.campus ? ` · ${event.campus}` : ''}
+                </Text>
               </View>
               <View style={styles.metaItem}>
                 <Text style={styles.metaLabel}>EVENT SCHEDULE</Text>
                 <Text style={styles.metaVal}>
-                  {formatDate(event.startsAt)} {formatTime(event.startsAt)} – {formatDate(event.endsAt)} {formatTime(event.endsAt)}
+                  {formatDate(event.startsAt)} {formatTime(event.startsAt)} – {formatDate(event.endsAt)}{' '}
+                  {formatTime(event.endsAt)}
                 </Text>
               </View>
               <View style={styles.metaItem}>
                 <Text style={styles.metaLabel}>MINT WINDOW</Text>
                 <Text style={styles.metaVal}>
-                  {formatDate(event.mintStartsAt)} {formatTime(event.mintStartsAt)} – {formatDate(event.mintEndsAt)} {formatTime(event.mintEndsAt)}
+                  {formatDate(event.mintStartsAt)} {formatTime(event.mintStartsAt)} –{' '}
+                  {formatDate(event.mintEndsAt)} {formatTime(event.mintEndsAt)}
                 </Text>
               </View>
             </View>
@@ -226,20 +198,9 @@ export default function EventDetailScreen() {
               <View style={styles.claimCard}>
                 <Text style={styles.claimHeading}>Claim your POAP</Text>
                 <Text style={styles.claimSub}>
-                  One permanent, soulbound POAP per wallet and role on Sepolia. Gas is sponsored by Kairo.
+                  Minting adds a permanent, public POAP to your connected wallet on Sepolia. Kairo sponsors
+                  gas.
                 </Text>
-
-                <View style={styles.consentRow}>
-                  <Switch
-                    value={consent}
-                    onValueChange={setConsent}
-                    trackColor={{ false: COLORS.lineStrong, true: COLORS.ink }}
-                    thumbColor={consent ? COLORS.accent : COLORS.paper}
-                  />
-                  <Text style={styles.consentText}>
-                    I want this permanent, public POAP minted to my connected wallet.
-                  </Text>
-                </View>
 
                 {!session ? (
                   <KairoButton
@@ -249,62 +210,31 @@ export default function EventDetailScreen() {
                   />
                 ) : (
                   <View style={styles.claimActions}>
-                    {qrParam ? (
-                      <KairoButton
-                        label="Complete Rotating QR Mint ↗"
-                        variant="accent"
-                        loading={submitting}
-                        disabled={event.paused || mintNotStarted}
-                        onPress={() => handleClaim({ qr: qrParam })}
-                      />
-                    ) : null}
-
-                    {nfcParam ? (
-                      <KairoButton
-                        label="Complete NFC Mint ↗"
-                        variant="accent"
-                        loading={submitting}
-                        disabled={event.paused || mintNotStarted}
-                        onPress={() => handleClaim({ nfcChallenge: nfcParam })}
-                      />
-                    ) : null}
-
                     <KairoButton
-                      label="⊞ Scan Rotating QR to Mint"
+                      label={qrParam ? 'Mint scanned QR' : 'Scan QR'}
                       variant="dark"
-                      disabled={event.paused || mintNotStarted}
-                      onPress={() => router.push(`/scan-qr?eventId=${event.id}`)}
+                      disabled={event.paused || mintNotStarted || submitting}
+                      onPress={() =>
+                        qrParam ? handleClaim({ qr: qrParam }) : router.push(`/scan-qr?eventId=${event.id}`)
+                      }
                     />
                     <KairoButton
-                      label="◉ Tap NFC Tag to Mint"
+                      label={nfcParam ? 'Mint scanned NFC tag' : 'Tap NFC tag'}
                       variant="light"
-                      disabled={event.paused || mintNotStarted}
-                      onPress={() => router.push(`/scan-nfc?eventId=${event.id}`)}
+                      disabled={event.paused || mintNotStarted || submitting}
+                      onPress={() =>
+                        nfcParam
+                          ? handleClaim({ nfcChallenge: nfcParam })
+                          : router.push(`/scan-nfc?eventId=${event.id}`)
+                      }
                     />
                     <KairoButton
-                      label="Mint via Public Event Link ↗"
+                      label="Mint via event link"
                       variant="light"
-                      loading={submitting}
-                      disabled={event.paused || mintNotStarted}
+                      disabled={event.paused || mintNotStarted || submitting}
                       onPress={() => handleClaim({ publicLink: true })}
                     />
-
-                    {myRequest ? (
-                      <View style={styles.requestStatus}>
-                        <Text style={styles.requestText}>
-                          Admin Review Request: {myRequest.status}
-                          {myRequest.mint_status ? ` · ${myRequest.mint_status}` : ''}
-                        </Text>
-                      </View>
-                    ) : (
-                      <KairoButton
-                        label="Request POAP for Admin Review"
-                        variant="outline"
-                        loading={submitting}
-                        disabled={event.paused}
-                        onPress={handleRequestPoap}
-                      />
-                    )}
+                    {submitting && <LoadingBlock label="Submitting your claim…" />}
                   </View>
                 )}
               </View>
@@ -391,22 +321,5 @@ const styles = StyleSheet.create({
   },
   claimHeading: { fontFamily: FONTS.headingBold, fontSize: 22, color: COLORS.ink },
   claimSub: { fontFamily: FONTS.body, fontSize: 13, lineHeight: 19, color: COLORS.muted },
-  consentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.bg,
-    padding: SPACING.md,
-    borderRadius: RADIUS.sm,
-  },
-  consentText: { flex: 1, fontFamily: FONTS.bodyMedium, fontSize: 13, color: COLORS.ink },
   claimActions: { gap: 10 },
-  requestStatus: {
-    backgroundColor: COLORS.bg,
-    padding: SPACING.md,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-  },
-  requestText: { fontFamily: FONTS.bodySemi, fontSize: 13, color: COLORS.ink },
 });

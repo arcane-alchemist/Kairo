@@ -14,16 +14,24 @@ export async function mintNext(db,chain) {
  let batch=[job];
  try {
   if(!job.raw_tx) {
-   const useBatch=chain.signMintBatch&&(!chain.batchCompatible||await chain.batchCompatible(job.event_id));
+   // Scope event snapshots to one batch. Every wallet still gets its own token check.
+   const compatible=new Map(),events=new Map();
+   const canBatch=async id=>{
+    if(!compatible.has(id))compatible.set(id,!chain.batchCompatible||await chain.batchCompatible(id));
+    return compatible.get(id);
+   };
+   const useBatch=chain.signMintBatch&&await canBatch(job.event_id);
    const candidates=useBatch?(await db.prepare(`SELECT j.*,c.event_id,c.wallet FROM jobs j JOIN claims c ON c.id=j.id WHERE j.status='pending' AND j.raw_tx IS NULL ORDER BY j.created_at,j.id LIMIT 20`).all()).results:[job];
    batch=[];const reserved=new Map();
    for(const candidate of candidates) {
-    if(useBatch&&chain.batchCompatible&&!await chain.batchCompatible(candidate.event_id))continue;
+    if(useBatch&&!await canBatch(candidate.event_id))continue;
     const existing=await chain.token(candidate.event_id,candidate.wallet);
     if(existing!=='0') {
      await db.prepare("UPDATE jobs SET status='confirmed',token_id=?,updated_at=?,error=NULL WHERE id=?").bind(existing,now(),candidate.id).run();continue;
     }
-    const listing=await db.prepare('SELECT listed,paused FROM events WHERE id=?').bind(candidate.event_id).first(),event=await chain.event(candidate.event_id);
+    if(!events.has(candidate.event_id))events.set(candidate.event_id,await chain.event(candidate.event_id));
+    const event=events.get(candidate.event_id);
+    const listing=await db.prepare('SELECT listed,paused FROM events WHERE id=?').bind(candidate.event_id).first();
     if(!listing?.listed||listing.paused||event.paused||now()<Number(event.startsAt)||now()>Number(event.endsAt)||Number(event.minted)+(reserved.get(candidate.event_id)||0)>=Number(event.cap)) {
      await db.prepare("UPDATE jobs SET status='failed',error='Minting closed, paused, or full',updated_at=? WHERE id=?").bind(now(),candidate.id).run();continue;
     }
@@ -54,7 +62,8 @@ export async function mintNext(db,chain) {
    const history=await db.prepare('SELECT hash FROM mint_transactions WHERE job_id=? AND hash<>?').bind(job.id,job.tx_hash).all();
    for(const previous of history.results){receipt=await chain.receipt(previous.hash);if(receipt){job.tx_hash=previous.hash;break;}}
   }
-  if(!receipt) {
+  // Poll receipts promptly without rebroadcasting on every early check.
+  if(!receipt && (!job.updated_at || now()-job.updated_at>=30 || job.status==='pending')) {
    if(chain.replace&&job.updated_at&&now()-job.updated_at>=120) {
     const replacement=await chain.replace(job.raw_tx);
     if(replacement) {
@@ -93,15 +102,22 @@ export class MintCoordinator {
   return Response.json({queued:true});
  }
  async alarm() {
+  let delay=30000;
   try {
    const db=this.env.DB,chain=await connectChain(this.env);
    const unresolved=await db.prepare("SELECT id FROM jobs WHERE status='submitted' LIMIT 1").first();
-   if(unresolved)await mintNext(db,chain);
-   else if(!await actionNext(db,chain))await mintNext(db,chain);
+   if(unresolved||!await actionNext(db,chain)){
+    await mintNext(db,chain);
+    const next=await db.prepare("SELECT status,attempts,updated_at FROM jobs WHERE status IN ('pending','submitted') ORDER BY (raw_tx IS NOT NULL) DESC,created_at,id LIMIT 1").first();
+    if(next&&!next.attempts){
+     if(next.status==='pending')delay=1000;
+     else if(now()-next.updated_at<30)delay=5000;
+    }
+   }
   }catch{console.warn('Mint coordinator waiting for RPC recovery');}
   finally {
    const queued=await this.env.DB.prepare("SELECT id FROM jobs WHERE status IN ('pending','submitted') UNION ALL SELECT id FROM chain_actions WHERE status IN ('pending','submitted') LIMIT 1").first();
-   if(queued)await this.ctx.storage.setAlarm(Date.now()+30000);
+   if(queued)await this.ctx.storage.setAlarm(Date.now()+delay);
   }
  }
 }

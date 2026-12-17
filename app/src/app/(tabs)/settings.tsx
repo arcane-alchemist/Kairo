@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Pressable } from '../../components/Motion';
 import { useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
@@ -31,7 +32,8 @@ export default function Settings() {
         <View style={ui.panel}>
           <Text style={ui.subtitle}>Profile</Text>
           <Text style={ui.action}>
-            {session ? 'Signed in' : 'Watch only'} · {config?.chainName || 'Sepolia'}
+            {session ? 'Signed in · ' : ''}
+            {config?.chainName || 'Sepolia'}
           </Text>
           <Text selectable style={[ui.body, { color: c.ink }]}>
             {wallet}
@@ -95,10 +97,10 @@ export default function Settings() {
         </View>
         <Text style={ui.subtitle}>Privacy</Text>
         <Text style={ui.body}>
-          Kairo sends the wallet address to its collection service. Badges on Sepolia are public. Watch-only
-          access ends when you close the app.
+          Kairo sends the wallet address to its collection service. Badges on Sepolia are public. Manually
+          entered addresses are cleared when you close the app.
         </Text>
-        <Text style={ui.meta}>Kairo 1.4.0 · Android</Text>
+        <Text style={ui.meta}>Kairo {Constants.expoConfig?.version ?? '0.1.0'} · Android</Text>
       </ScrollView>
       <WalletSheet visible={open} onClose={() => setOpen(false)} />
     </SafeAreaView>

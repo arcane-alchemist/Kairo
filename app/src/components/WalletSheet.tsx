@@ -29,6 +29,7 @@ export function WalletSheet({
     walletBusy,
     connectMetaMask,
     walletStep,
+    walletAction,
     cancelConnection,
     completePrivyAuth,
     disconnectWallet,
@@ -46,6 +47,7 @@ export function WalletSheet({
   const clientId = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID;
   const dismiss = () => {
     if (busy) return;
+    if (walletStep) cancelConnection();
     setStep('choose');
     setCode('');
     setAddress('');
@@ -315,6 +317,7 @@ export function WalletSheet({
                     loading={walletBusy}
                     onPress={handleMetaMask}
                   />
+                  {walletAction && <KairoButton label={walletAction.label} onPress={walletAction.run} />}
                   {walletStep && walletStep !== 'Verifying signature…' && (
                     <KairoButton label="Cancel connection" variant="outline" onPress={cancelConnection} />
                   )}
@@ -357,7 +360,7 @@ export function KairoHeader({ rightExtra }: { rightExtra?: React.ReactNode }) {
               ]}
             />
             <Text style={styles.walletPillText}>
-              {walletBusy ? 'Connecting…' : session ? shortAddress(session.wallet) : 'Watch only · Sign in'}
+              {walletBusy ? 'Connecting…' : session ? shortAddress(session.wallet) : 'Sign in'}
             </Text>
           </Pressable>
         </View>

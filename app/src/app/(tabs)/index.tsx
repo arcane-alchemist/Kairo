@@ -40,9 +40,10 @@ export default function Home() {
         }
       >
         <View style={{ gap: 4 }}>
-          <Text style={ui.title}>{session ? 'Welcome back' : 'Public collection'}</Text>
+          <Text style={ui.title}>{session ? 'Welcome back' : 'Collection'}</Text>
           <Text style={ui.meta}>
-            {shortAddress(wallet)} · {session ? 'Signed in' : 'Watch only'}
+            {shortAddress(wallet)}
+            {session ? ' · Signed in' : ''}
           </Text>
         </View>
         <View style={[ui.panel, { backgroundColor: c.lavender }]}>

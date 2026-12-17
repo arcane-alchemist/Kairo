@@ -1,8 +1,14 @@
-import {Pressable} from '../components/Motion';
-import Animated, { useReducedMotion, useSharedValue, useAnimatedStyle, withRepeat, withTiming } from 'react-native-reanimated';
+import { Pressable } from '../components/Motion';
+import Animated, {
+  useReducedMotion,
+  useSharedValue,
+  useAnimatedStyle,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import React, { useRef, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -20,23 +26,24 @@ function Viewfinder() {
     if (!reduce) sweep.value = withRepeat(withTiming(188, { duration: 1600 }), -1, true);
   }, [reduce, sweep]);
   const line = useAnimatedStyle(() => ({ transform: [{ translateY: sweep.value }] }));
-  return <View style={styles.reticle} pointerEvents="none">
-    {!reduce && <Animated.View style={[{ height: 2, margin: 7, backgroundColor: COLORS.accent }, line]} />}
-  </View>;
+  return (
+    <View style={styles.reticle} pointerEvents="none">
+      {!reduce && <Animated.View style={[{ height: 2, margin: 7, backgroundColor: COLORS.accent }, line]} />}
+    </View>
+  );
 }
 
 export default function ScanQrScreen() {
   const { eventId: eventIdParam } = useLocalSearchParams<{ eventId?: string }>();
-  const { session, events, showToast } = useKairo();
+  const { session, events } = useKairo();
   const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState<{ eventId: number; qrToken: string } | null>(null);
-  const [consent, setConsent] = useState(false);
   const locked = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
 
-  const matchedEvent = scanned ? events.find(e => e.id === scanned.eventId) : undefined;
+  const matchedEvent = scanned ? events.find((e) => e.id === scanned.eventId) : undefined;
 
   const handleBarcode = ({ data }: { data: string }) => {
     if (locked.current || scanned) return;
@@ -61,10 +68,6 @@ export default function ScanQrScreen() {
     if (!scanned) return;
     if (!session) {
       setWalletSheetOpen(true);
-      return;
-    }
-    if (!consent) {
-      showToast('Confirm permanent collectible consent first.');
       return;
     }
     setSubmitting(true);
@@ -101,8 +104,11 @@ export default function ScanQrScreen() {
             <Text style={styles.body}>
               Allow camera access to scan the organizer’s live rotating attendance QR code.
             </Text>
-            <KairoButton label={permission.canAskAgain ? 'Allow camera' : 'Open settings'} variant="dark"
-              onPress={permission.canAskAgain ? requestPermission : Linking.openSettings} />
+            <KairoButton
+              label={permission.canAskAgain ? 'Allow camera' : 'Open settings'}
+              variant="dark"
+              onPress={permission.canAskAgain ? requestPermission : Linking.openSettings}
+            />
           </View>
         ) : !scanned ? (
           <View style={styles.scannerWrap}>
@@ -110,44 +116,32 @@ export default function ScanQrScreen() {
               <CameraView
                 style={StyleSheet.absoluteFill}
                 facing="back"
-                onMountError={() => setError('Camera unavailable. Close other camera apps and reopen this scanner.')}
+                onMountError={() =>
+                  setError('Camera unavailable. Close other camera apps and reopen this scanner.')
+                }
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                 onBarcodeScanned={handleBarcode}
               />
               <Viewfinder />
             </View>
-            <Text style={styles.scanHint}>
-              Scan a live event code or your Kairo invite.
-            </Text>
+            <Text style={styles.scanHint}>Scan a live event code or your Kairo invite.</Text>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
         ) : (
           <View style={styles.card}>
             <StatusPill label="Code scanned" tone="accent" />
             <Text style={styles.heading}>{matchedEvent?.title || `Event #${scanned.eventId}`}</Text>
-            <Text style={styles.body}>
-              Kairo will check the code before issuing your badge.
-            </Text>
+            <Text style={styles.body}>Kairo will check the code before issuing your badge.</Text>
 
-            <View style={styles.consentRow}>
-              <Switch
-                accessibilityLabel="I agree to mint this permanent public badge"
-                value={consent}
-                onValueChange={setConsent}
-                trackColor={{ false: COLORS.lineStrong, true: COLORS.ink }}
-                thumbColor={consent ? COLORS.accent : COLORS.paper}
-              />
-              <Text style={styles.consentText}>
-                I want this permanent public badge in my wallet.
-              </Text>
-            </View>
+            <Text style={styles.body}>
+              Minting permanently links this public POAP to your connected wallet.
+            </Text>
 
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
             <KairoButton
               label={session ? 'Verify and mint' : 'Sign in to mint'}
               variant="dark"
-              disabled={Boolean(session) && !consent}
               loading={submitting}
               onPress={handleMint}
             />
@@ -156,7 +150,6 @@ export default function ScanQrScreen() {
               variant="light"
               onPress={() => {
                 locked.current = false;
-                setConsent(false);
                 setScanned(null);
                 setError('');
               }}
@@ -213,15 +206,6 @@ const styles = StyleSheet.create({
   },
   heading: { fontFamily: FONTS.headingBold, fontSize: 24, color: COLORS.ink },
   body: { fontFamily: FONTS.body, fontSize: 14, lineHeight: 20, color: COLORS.muted },
-  consentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.bg,
-    padding: SPACING.md,
-    borderRadius: RADIUS.sm,
-  },
-  consentText: { flex: 1, fontFamily: FONTS.bodyMedium, fontSize: 13, color: COLORS.ink },
   errorText: {
     fontFamily: FONTS.bodyMedium,
     fontSize: 13,

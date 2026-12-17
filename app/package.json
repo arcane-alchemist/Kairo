@@ -1,6 +1,6 @@
 {
   "name": "kairo-home",
-  "version": "1.4.0",
+  "version": "0.1.0",
   "main": "index.js",
   "dependencies": {
     "@expo-google-fonts/dm-sans": "^0.4.2",

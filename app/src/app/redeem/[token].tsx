@@ -1,6 +1,6 @@
-import {Pressable} from '../../components/Motion';
+import { Pressable } from '../../components/Motion';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { EventArtwork } from '../../components/EventCard';
@@ -18,7 +18,6 @@ export default function RedeemLinkScreen() {
   const [linkState, setLinkState] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
 
@@ -26,21 +25,17 @@ export default function RedeemLinkScreen() {
     if (!token) return;
     kairoApi
       .redeemToken(token)
-      .then(res => {
+      .then((res) => {
         setEvent(res.event);
         setLinkState(res.state);
       })
-      .catch(err => setError(err?.message || 'Link unavailable.'))
+      .catch((err) => setError(err?.message || 'Link unavailable.'))
       .finally(() => setLoading(false));
   }, [token]);
 
   const handleRedeem = async () => {
     if (!session) {
       setWalletSheetOpen(true);
-      return;
-    }
-    if (!consent) {
-      showToast('Confirm permanent collectible consent first.');
       return;
     }
     setSubmitting(true);
@@ -80,17 +75,9 @@ export default function RedeemLinkScreen() {
                 : `Link status: ${linkState}`}
             </Text>
 
-            <View style={styles.consentRow}>
-              <Switch
-                value={consent}
-                onValueChange={setConsent}
-                trackColor={{ false: COLORS.lineStrong, true: COLORS.ink }}
-                thumbColor={consent ? COLORS.accent : COLORS.paper}
-              />
-              <Text style={styles.consentText}>
-                I want this permanent, public POAP minted to my connected wallet.
-              </Text>
-            </View>
+            <Text style={styles.body}>
+              Minting permanently links this public POAP to your connected wallet.
+            </Text>
 
             <KairoButton
               label={session ? 'Mint POAP ↗' : 'Connect wallet to mint ↗'}
@@ -130,13 +117,4 @@ const styles = StyleSheet.create({
   artWrap: { alignItems: 'center', paddingVertical: SPACING.sm },
   body: { fontFamily: FONTS.body, fontSize: 14, lineHeight: 20, color: COLORS.ink },
   note: { fontFamily: FONTS.bodyMedium, fontSize: 13, color: COLORS.muted },
-  consentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.bg,
-    padding: SPACING.md,
-    borderRadius: RADIUS.sm,
-  },
-  consentText: { flex: 1, fontFamily: FONTS.bodyMedium, fontSize: 13, color: COLORS.ink },
 });

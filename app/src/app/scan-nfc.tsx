@@ -1,7 +1,7 @@
-import {Pressable} from '../components/Motion';
+import { Pressable } from '../components/Motion';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { KairoButton, StatusPill } from '../components/KairoUI';
@@ -20,12 +20,16 @@ import { attendanceId } from '../lib/scan';
 import { COLORS, FONTS, RADIUS, SPACING } from '../theme/tokens';
 
 export default function ScanNfcScreen() {
-  const { c: initialChallenge, eventId: eventIdParam } = useLocalSearchParams<{ c?: string; eventId?: string }>();
+  const { c: initialChallenge, eventId: eventIdParam } = useLocalSearchParams<{
+    c?: string;
+    eventId?: string;
+  }>();
   const { session, events, showToast } = useKairo();
   const [nfcStatus, setNfcStatus] = useState<NfcHardwareStatus | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [challenge, setChallenge] = useState(() => (initialChallenge ? extractNfcChallenge(initialChallenge) || '' : ''));
-  const [consent, setConsent] = useState(false);
+  const [challenge, setChallenge] = useState(() =>
+    initialChallenge ? extractNfcChallenge(initialChallenge) || '' : '',
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
@@ -39,7 +43,7 @@ export default function ScanNfcScreen() {
     const initial = setTimeout(() => {
       void checkHardware();
     }, 0);
-    const sub = AppState.addEventListener('change', state => {
+    const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void checkHardware();
     });
     return () => {
@@ -50,7 +54,7 @@ export default function ScanNfcScreen() {
   }, [checkHardware]);
 
   const parsedEventId = attendanceId(challenge, 'nfc');
-  const matchedEvent = parsedEventId ? events.find(e => e.id === parsedEventId) : undefined;
+  const matchedEvent = parsedEventId ? events.find((e) => e.id === parsedEventId) : undefined;
 
   const startScan = async () => {
     setError('');
@@ -60,7 +64,6 @@ export default function ScanNfcScreen() {
       if (eventIdParam && attendanceId(token, 'nfc') !== Number(eventIdParam)) {
         throw new Error('That tag belongs to another event.');
       }
-      setConsent(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setChallenge(token);
       showToast('NFC attendance tag read!');
@@ -76,10 +79,6 @@ export default function ScanNfcScreen() {
     if (!challenge || !parsedEventId) return;
     if (!session) {
       setWalletSheetOpen(true);
-      return;
-    }
-    if (!consent) {
-      showToast('Confirm permanent collectible consent first.');
       return;
     }
     setSubmitting(true);
@@ -115,7 +114,11 @@ export default function ScanNfcScreen() {
             <Text style={styles.body}>
               This Android device does not have NFC hardware. Use Rotating QR or an invite link instead.
             </Text>
-            <KairoButton label="Scan Rotating QR instead" variant="dark" onPress={() => router.replace('/scan-qr')} />
+            <KairoButton
+              label="Scan Rotating QR instead"
+              variant="dark"
+              onPress={() => router.replace('/scan-qr')}
+            />
           </View>
         ) : nfcStatus && !nfcStatus.enabled ? (
           <View style={styles.card}>
@@ -132,7 +135,8 @@ export default function ScanNfcScreen() {
             <StatusPill label={scanning ? 'Listening for NFC tag…' : 'NFC Ready'} tone="accent" />
             <Text style={styles.heading}>Tap the event tag</Text>
             <Text style={styles.body}>
-              Hold the back of your Android phone near the organizer’s Kairo NFC tag to read the signed attendance challenge.
+              Hold the back of your Android phone near the organizer’s Kairo NFC tag to read the signed
+              attendance challenge.
             </Text>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
             <KairoButton
@@ -149,26 +153,14 @@ export default function ScanNfcScreen() {
           <View style={styles.card}>
             <StatusPill label="Tag scanned" tone="success" />
             <Text style={styles.heading}>{matchedEvent?.title || `Event #${parsedEventId}`}</Text>
+            <Text style={styles.body}>Kairo will check the tag before issuing your badge.</Text>
             <Text style={styles.body}>
-              Kairo will check the tag before issuing your badge.
+              Minting permanently links this public POAP to your connected wallet.
             </Text>
-            <View style={styles.consentRow}>
-              <Switch
-                accessibilityLabel="I agree to mint this permanent public badge"
-                value={consent}
-                onValueChange={setConsent}
-                trackColor={{ false: COLORS.lineStrong, true: COLORS.ink }}
-                thumbColor={consent ? COLORS.accent : COLORS.paper}
-              />
-              <Text style={styles.consentText}>
-                I want this permanent public badge in my wallet.
-              </Text>
-            </View>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
             <KairoButton
               label={session ? 'Verify and mint' : 'Sign in to mint'}
               variant="dark"
-              disabled={Boolean(session) && !consent}
               loading={submitting}
               onPress={handleMint}
             />
@@ -212,15 +204,6 @@ const styles = StyleSheet.create({
   },
   heading: { fontFamily: FONTS.headingBold, fontSize: 24, color: COLORS.ink },
   body: { fontFamily: FONTS.body, fontSize: 14, lineHeight: 20, color: COLORS.muted },
-  consentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.bg,
-    padding: SPACING.md,
-    borderRadius: RADIUS.sm,
-  },
-  consentText: { flex: 1, fontFamily: FONTS.bodyMedium, fontSize: 13, color: COLORS.ink },
   errorText: {
     fontFamily: FONTS.bodyMedium,
     fontSize: 13,
