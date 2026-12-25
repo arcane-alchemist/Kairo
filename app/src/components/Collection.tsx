@@ -1,12 +1,13 @@
 import { useWalletStars } from './Stars';
 import { Pressable, WelcomeMark } from './Motion';
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
-import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { useKairo } from '../lib/kairo-context';
-import { kairoApi } from '../lib/api';
-import { publicWallet, readCollection } from '../lib/collection';
+import { API_BASE_URL, kairoApi } from '../lib/api';
+import { publicWallet } from '../lib/collection';
+import { collections } from '../lib/collection-cache';
 import type { CollectibleItem, WalletCollectionResponse } from '../lib/types';
 import { COLORS as c, FONTS as f } from '../theme/tokens';
 import { WalletSheet } from './WalletSheet';
@@ -27,43 +28,54 @@ export function useCollection() {
 }
 
 export function CollectionGate({ children }: React.PropsWithChildren) {
-  const { session, loadingInitial, showToast } = useKairo();
+  const { session, loadingInitial, showToast, config } = useKairo();
   const [watch, setWatch] = useState('');
   const wallet = session?.wallet || watch;
   const stars = useWalletStars(wallet, showToast);
-  const [result, setResult] = useState<{ wallet: string; data?: WalletCollectionResponse; error?: string }>();
+  const [result, setResult] = useState<{ scope: string; data?: WalletCollectionResponse; error?: string }>();
   const [loading, setLoading] = useState(false);
   const sequence = useRef<symbol | null>(null);
-  const load = useCallback(async (address: string) => {
+  const chainId = config?.chainId ?? 11155111;
+  const contract = config?.contractAddress ?? '';
+  const scope = [wallet.toLowerCase(), chainId, contract.toLowerCase()].join('|');
+  const load = useCallback(async (force = false) => {
     const id = Symbol();
     sequence.current = id;
-
+    setLoading(force);
     try {
-      const data = await readCollection(
-        (cursor) => kairoApi.getWalletCollection(address, cursor),
-        () => id === sequence.current,
-        (data) =>
-          setResult((prev) =>
-            prev?.wallet === address && prev.data && !prev.data.nextCursor ? prev : { wallet: address, data },
-          ),
+      await collections.load(
+        { api: API_BASE_URL, wallet, chainId, contract },
+        (cursor) => kairoApi.getWalletCollection(wallet, cursor),
+        (data) => {
+          if (id === sequence.current) setResult({ scope, data });
+        },
+        force,
       );
-      if (data && id === sequence.current) setResult({ wallet: address, data });
     } catch {
       if (id === sequence.current)
-        setResult((prev) => ({
-          data: prev?.wallet === address ? prev.data : undefined,
-          wallet: address,
-          error: 'Couldn’t load this collection. Check your connection and try again.',
-        }));
+        setResult((prev) => {
+          const data = prev?.scope === scope ? prev.data : undefined;
+          return {
+            data,
+            scope,
+            error: data
+              ? 'Couldn’t refresh. Showing the last available POAPs.'
+              : 'Couldn’t load this collection. Check your connection and try again.',
+          };
+        });
     } finally {
       if (id === sequence.current) setLoading(false);
     }
-  }, []);
+  }, [chainId, contract, wallet, scope]);
   useFocusEffect(
     useCallback(() => {
-      if (wallet) void load(wallet);
-
+      if (!wallet) return;
+      void load();
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') void load();
+      });
       return () => {
+        subscription.remove();
         sequence.current = null;
       };
     }, [wallet, load]),
@@ -85,7 +97,7 @@ export function CollectionGate({ children }: React.PropsWithChildren) {
         }}
       />
     );
-  const active = result?.wallet === wallet ? result : undefined;
+  const active = result?.scope === scope ? result : undefined;
   return (
     <Context.Provider
       value={{
@@ -94,10 +106,7 @@ export function CollectionGate({ children }: React.PropsWithChildren) {
         data: active?.data,
         error: active?.error || '',
         loading: loading || !active,
-        reload: () => {
-          setLoading(true);
-          void load(wallet);
-        },
+        reload: () => void load(true),
         leave: () => {
           setWatch('');
           setResult(undefined);

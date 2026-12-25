@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { EventArtwork } from '../../components/EventCard';
 import { ErrorBanner, KairoButton, LoadingBlock, StatusPill } from '../../components/KairoUI';
+import { collections } from '../../lib/collection-cache';
 import { kairoApi } from '../../lib/api';
 import { useKairo } from '../../lib/kairo-context';
 import type { ClaimRecord } from '../../lib/types';
@@ -28,6 +29,7 @@ export default function ClaimStatusScreen() {
     inFlight.current = true;
     try {
       const row = await kairoApi.getClaim(ticketId);
+      if (row.wallet && row.status !== 'failed') collections.invalidate(row.wallet);
       setClaim(row);
       setError('');
     } catch (err: any) {
