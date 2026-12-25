@@ -1,5 +1,4 @@
 import { starredItems } from '../../lib/memory';
-import { MemoryShuffle } from '../../components/MemoryShuffle';
 import { Pressable, Reveal } from '../../components/Motion';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native';
@@ -105,7 +104,6 @@ export default function Home() {
         >
           <Text style={[ui.label, { color: c.ink }]}>{session ? 'Mint a POAP' : 'Sign in to mint'}</Text>
         </Pressable>
-        {!!data?.items.length && <MemoryShuffle key={wallet} items={data.items} wallet={wallet} />}
         <View>
           <View style={ui.row}>
             <Text style={[ui.subtitle, { flex: 1 }]}>Discover events</Text>

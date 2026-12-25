@@ -4,16 +4,6 @@ export function badgeKey(item: CollectibleItem) {
   return (item.contractAddress || '').toLowerCase() + ':' + item.tokenId;
 }
 
-// A round visits each collectible once. Avoid an immediate repeat between rounds.
-export function drawBadge(items: CollectibleItem[], history: string[], random = Math.random) {
-  if (!items.length) return null;
-  const remaining = items.filter((item) => !history.includes(badgeKey(item)));
-  const previous = history[history.length - 1];
-  const pool = remaining.length ? remaining : items.filter((item) => badgeKey(item) !== previous);
-  const item = pool[Math.floor(random() * pool.length)] || items[0];
-  return { item, history: [...(remaining.length ? history : []), badgeKey(item)] };
-}
-
 export function turnTarget(start: number, dx: number, vx: number) {
   const steps = dx / 150 + vx * 0.14;
   return start + (Math.abs(steps) >= 0.35 ? Math.sign(steps) : 0);
