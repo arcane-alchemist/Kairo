@@ -1,21 +1,14 @@
 import { Pressable } from '../components/Motion';
-import * as Haptics from 'expo-haptics';
-import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { NfcTap } from '../components/NfcTap';
+import React, { useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { KairoButton, StatusPill } from '../components/KairoUI';
 import { WalletSheet } from '../components/WalletSheet';
 import { kairoApi } from '../lib/api';
 import { useKairo } from '../lib/kairo-context';
-import {
-  cancelNfcScan,
-  extractNfcChallenge,
-  getNfcStatus,
-  openNfcSettings,
-  readNfcAttendanceTag,
-  type NfcHardwareStatus,
-} from '../lib/nfc';
+import { extractNfcChallenge } from '../lib/nfc';
 import { attendanceId } from '../lib/scan';
 import { COLORS, FONTS, RADIUS, SPACING } from '../theme/tokens';
 
@@ -24,9 +17,7 @@ export default function ScanNfcScreen() {
     c?: string;
     eventId?: string;
   }>();
-  const { session, events, showToast } = useKairo();
-  const [nfcStatus, setNfcStatus] = useState<NfcHardwareStatus | null>(null);
-  const [scanning, setScanning] = useState(false);
+  const { session, events } = useKairo();
   const [challenge, setChallenge] = useState(() =>
     initialChallenge ? extractNfcChallenge(initialChallenge) || '' : '',
   );
@@ -34,46 +25,8 @@ export default function ScanNfcScreen() {
   const [error, setError] = useState('');
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
 
-  const checkHardware = useCallback(async () => {
-    const status = await getNfcStatus();
-    setNfcStatus(status);
-  }, []);
-
-  useEffect(() => {
-    const initial = setTimeout(() => {
-      void checkHardware();
-    }, 0);
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void checkHardware();
-    });
-    return () => {
-      sub.remove();
-      clearTimeout(initial);
-      void cancelNfcScan();
-    };
-  }, [checkHardware]);
-
   const parsedEventId = attendanceId(challenge, 'nfc');
   const matchedEvent = parsedEventId ? events.find((e) => e.id === parsedEventId) : undefined;
-
-  const startScan = async () => {
-    setError('');
-    setScanning(true);
-    try {
-      const token = await readNfcAttendanceTag();
-      if (eventIdParam && attendanceId(token, 'nfc') !== Number(eventIdParam)) {
-        throw new Error('That tag belongs to another event.');
-      }
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setChallenge(token);
-      showToast('NFC attendance tag read!');
-    } catch (err: any) {
-      setError(err?.message || 'NFC scan failed.');
-    } finally {
-      setScanning(false);
-      void checkHardware();
-    }
-  };
 
   const handleMint = async () => {
     if (!challenge || !parsedEventId) return;
@@ -107,48 +60,8 @@ export default function ScanNfcScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {nfcStatus && !nfcStatus.supported ? (
-          <View style={styles.card}>
-            <StatusPill label="NFC Unavailable" tone="danger" />
-            <Text style={styles.heading}>NFC not supported</Text>
-            <Text style={styles.body}>
-              This Android device does not have NFC hardware. Use Rotating QR or an invite link instead.
-            </Text>
-            <KairoButton
-              label="Scan Rotating QR instead"
-              variant="dark"
-              onPress={() => router.replace('/scan-qr')}
-            />
-          </View>
-        ) : nfcStatus && !nfcStatus.enabled ? (
-          <View style={styles.card}>
-            <StatusPill label="NFC Disabled" tone="warning" />
-            <Text style={styles.heading}>Turn on NFC</Text>
-            <Text style={styles.body}>
-              Enable NFC in Android Settings, then return here to tap the organizer’s attendance tag.
-            </Text>
-            <KairoButton label="Open NFC Settings" variant="dark" onPress={openNfcSettings} />
-            <KairoButton label="Re-check NFC status ↻" variant="light" onPress={checkHardware} />
-          </View>
-        ) : !challenge ? (
-          <View style={styles.card}>
-            <StatusPill label={scanning ? 'Listening for NFC tag…' : 'NFC Ready'} tone="accent" />
-            <Text style={styles.heading}>Tap the event tag</Text>
-            <Text style={styles.body}>
-              Hold the back of your Android phone near the organizer’s Kairo NFC tag to read the signed
-              attendance challenge.
-            </Text>
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
-            <KairoButton
-              label={scanning ? 'Hold phone near tag…' : 'Scan NFC tag'}
-              variant="dark"
-              loading={scanning}
-              onPress={startScan}
-            />
-            {scanning ? (
-              <KairoButton label="Cancel scan" variant="outline" onPress={() => cancelNfcScan()} />
-            ) : null}
-          </View>
+        {!parsedEventId || (eventIdParam && Number(eventIdParam) !== parsedEventId) ? (
+          <Text style={styles.errorText}>Invalid NFC tag. Go back and tap the organizer’s tag again.</Text>
         ) : (
           <View style={styles.card}>
             <StatusPill label="Tag scanned" tone="success" />
@@ -164,14 +77,8 @@ export default function ScanNfcScreen() {
               loading={submitting}
               onPress={handleMint}
             />
-            <KairoButton
-              label="Tap another tag"
-              variant="light"
-              onPress={() => {
-                setChallenge('');
-                setError('');
-              }}
-            />
+            <NfcTap label="Tap another tag" disabled={submitting}
+              eventId={eventIdParam ? Number(eventIdParam) : undefined} onTag={setChallenge} />
           </View>
         )}
       </ScrollView>

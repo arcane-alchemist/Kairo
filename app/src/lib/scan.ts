@@ -7,26 +7,56 @@ export function attendanceId(token: string, kind: 'qr' | 'nfc') {
 
 export function parseScan(raw: string, site: string) {
   const text = raw.trim();
-  if (text.length > 1024) return null;
+  if (text.length > 4096) return null;
   const eventId = attendanceId(text, 'qr');
   if (eventId) return { kind: 'qr', eventId, qrToken: text } as const;
 
   try {
     const url = new URL(text);
+    if (url.username || url.password) return null;
     if (url.protocol !== 'kairo:' && url.origin !== new URL(site).origin) return null;
-    const route = url.protocol === 'kairo:' ? url.host + url.pathname + url.search :
-      url.hash.slice(1) || url.pathname.slice(1) + url.search;
-    const [path, query] = route.split('?');
+    const route = url.protocol === 'kairo:' ? url.host + url.pathname :
+      url.hash.slice(1) || url.pathname;
+    const [part, query] = route.split('?');
+    const path = part.replace(/^\/+|\/+$/g, '');
     const params = new URLSearchParams(query);
     const redeem = path.match(/^redeem\/([a-f0-9]{32})$/);
     if (redeem) return { kind: 'redeem', token: redeem[1] } as const;
-    const id = Number(path.match(/^drop\/([1-9]\d*)$/)?.[1] || (!path && params.get('drop')));
-    if (!Number.isSafeInteger(id) || id <= 0) return null;
-    const qrToken = params.get('qr');
-    if (qrToken === null) return { kind: 'event', eventId: id } as const;
-    if (attendanceId(qrToken, 'qr') === id) return { kind: 'qr', eventId: id, qrToken } as const;
+    const drop = url.searchParams.get('drop');
+    const rawId = path ? path.match(/^(?:drop|event)\/([1-9]\d*)$/)?.[1] : drop;
+    if (!rawId || !/^[1-9]\d*$/.test(rawId) || (drop !== null && drop !== rawId)) return null;
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id)) return null;
+    // The website can place the challenge before the hash or inside it.
+    const tokens = [...url.searchParams.getAll('qr'), ...params.getAll('qr')];
+    if (!tokens.length) return { kind: 'event', eventId: id } as const;
+    if (tokens.length === 1 && attendanceId(tokens[0], 'qr') === id)
+      return { kind: 'qr', eventId: id, qrToken: tokens[0] } as const;
   } catch {
     return null;
   }
   return null;
+}
+
+// Generic QR content is never used as proof of attendance. Only offer known
+// external handlers, with an explicit preview before leaving Kairo.
+export function scanDestination(raw: string, site: string) {
+  const text = raw.trim();
+  const kairo = parseScan(text, site);
+  if (kairo) return kairo;
+  const value = /^www\./i.test(text) ? 'https://' + text : text;
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password && !/[\u0000-\u001f]/.test(value)) {
+      if (['http:', 'https:'].includes(url.protocol)) {
+        if (url.origin === new URL(site).origin && /[?&]qr=/.test(value)) return { kind: 'invalid' } as const;
+        return { kind: 'link', url: url.href, title: url.host } as const;
+      }
+      if (['tel:', 'mailto:', 'sms:', 'geo:'].includes(url.protocol))
+        return { kind: 'link', url: url.href, title: 'Open in another app' } as const;
+    }
+  } catch {
+    // Ordinary QR text can still be viewed and copied.
+  }
+  return { kind: 'text', text } as const;
 }

@@ -1,3 +1,4 @@
+import { NfcTap } from '../../components/NfcTap';
 import { Pressable, Reveal } from '../../components/Motion';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -218,16 +219,16 @@ export default function EventDetailScreen() {
                         qrParam ? handleClaim({ qr: qrParam }) : router.push(`/scan-qr?eventId=${event.id}`)
                       }
                     />
-                    <KairoButton
-                      label={nfcParam ? 'Mint scanned NFC tag' : 'Tap NFC tag'}
-                      variant="light"
-                      disabled={event.paused || mintNotStarted || submitting}
-                      onPress={() =>
-                        nfcParam
-                          ? handleClaim({ nfcChallenge: nfcParam })
-                          : router.push(`/scan-nfc?eventId=${event.id}`)
-                      }
-                    />
+                    {nfcParam ? (
+                      <KairoButton
+                        label="Mint scanned NFC tag"
+                        variant="light"
+                        disabled={event.paused || mintNotStarted || submitting}
+                        onPress={() => handleClaim({ nfcChallenge: nfcParam })}
+                      />
+                    ) : (
+                      <NfcTap eventId={event.id} disabled={event.paused || mintNotStarted || submitting} />
+                    )}
                     <KairoButton
                       label="Mint via event link"
                       variant="light"

@@ -18,7 +18,7 @@
       },
       "package": "college.kairo.nativeapp",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 10,
+      "versionCode": 18,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.NFC"

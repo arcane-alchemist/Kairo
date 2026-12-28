@@ -1,3 +1,4 @@
+import { NfcTap } from '../../components/NfcTap';
 import { COLORS } from '../../theme/tokens';
 import { useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
@@ -42,7 +43,7 @@ export default function Mint() {
         )}
         <View style={ui.panel}>
           <KairoButton label="Scan QR" onPress={() => router.push('/scan-qr')} />
-          <KairoButton label="Tap NFC tag" variant="light" onPress={() => router.push('/scan-nfc')} />
+          <NfcTap />
         </View>
         <View style={ui.panel}>
           <Text style={ui.subtitle}>Mint via event link</Text>

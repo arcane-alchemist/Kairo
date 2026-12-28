@@ -30,3 +30,19 @@ test('event link review accepts Kairo event links and rejects unrelated destinat
     assert.equal(parseScan(link, site), null);
   }
 });
+
+test('third-party QR generators can encode website, application and signed links', async () => {
+  const { scanDestination } = await import('./lib/scan.ts');
+  const site = 'https://kairo.test';
+  const qr = await rotatingQRToken('a'.repeat(32), 4, crypto.randomUUID(), 15, 'b'.repeat(32));
+  for (const path of ['/?qr=' + qr + '#drop/4', '/?drop=4&qr=' + qr, '/#/drop/4/?qr=' + qr]) {
+    assert.deepEqual(scanDestination(site + path, site), { kind: 'qr', eventId: 4, qrToken: qr });
+  }
+  assert.equal(scanDestination(site + '/?qr=' + qr + '#drop/9', site).kind, 'invalid');
+  assert.equal(scanDestination('kairo://event/4', site).eventId, 4);
+  assert.equal(scanDestination('https://short.example/abc#drop/4', site).kind, 'link');
+  assert.equal(scanDestination('www.example.org', site).url, 'https://www.example.org/');
+  assert.equal(scanDestination('mailto:test@example.org', site).kind, 'link');
+  for (const text of ['hello', 'javascript:alert(1)', 'intent://send', 'file:///tmp', 'https://a:b@host.com'])
+    assert.equal(scanDestination(text, site).kind, 'text');
+});

@@ -10,7 +10,7 @@ export interface NfcHardwareStatus {
 let started = false;
 
 async function ensureStarted() {
-  if (Platform.OS !== 'android') return false;
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') return false;
   const supported = await NfcManager.isSupported();
   if (!supported) return false;
   if (!started) {
@@ -33,7 +33,7 @@ export async function getNfcStatus(): Promise<NfcHardwareStatus> {
 
 export async function openNfcSettings() {
   try {
-    await NfcManager.goToNfcSetting();
+    if (Platform.OS === 'android') await NfcManager.goToNfcSetting();
   } catch {
     // Ignore on unsupported platforms
   }
@@ -52,16 +52,10 @@ export function extractNfcChallenge(rawPayload: string): string | null {
 }
 
 export async function readNfcAttendanceTag(): Promise<string> {
-  const status = await getNfcStatus();
-  if (!status.supported) {
-    throw new Error('This Android device does not have NFC hardware.');
-  }
-  if (!status.enabled) {
-    throw new Error('NFC is turned off. Enable NFC in Android Settings and try again.');
-  }
-
   try {
-    await NfcManager.requestTechnology(NfcTech.Ndef);
+    await NfcManager.requestTechnology(NfcTech.Ndef, {
+      alertMessage: 'NFC ready to scan. Hold your phone near the Kairo tag.',
+    });
     const tag = await NfcManager.getTag();
     const records = tag?.ndefMessage || [];
     for (const record of records) {
@@ -84,14 +78,14 @@ export async function readNfcAttendanceTag(): Promise<string> {
     }
     throw err instanceof Error ? err : new Error('Could not read NFC tag. Hold the phone steady near the tag.');
   } finally {
-    await NfcManager.cancelTechnologyRequest().catch(() => {});
+    await cancelNfcScan();
   }
 }
 
 export async function writeNfcAttendanceTag(ndefUri: string): Promise<void> {
   const status = await getNfcStatus();
   if (!status.supported) {
-    throw new Error('This Android device does not have NFC hardware.');
+    throw new Error('This device does not have NFC hardware.');
   }
   if (!status.enabled) {
     throw new Error('NFC is turned off. Enable NFC in Android Settings and try again.');
@@ -113,5 +107,5 @@ export async function writeNfcAttendanceTag(ndefUri: string): Promise<void> {
 }
 
 export async function cancelNfcScan() {
-  await NfcManager.cancelTechnologyRequest().catch(() => {});
+  await NfcManager.cancelTechnologyRequest({ delayMsAndroid: 0 }).catch(() => {});
 }
