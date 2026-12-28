@@ -52,7 +52,7 @@ export default function RedeemLinkScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.topBar}>
-        <Pressable onPress={() => router.replace('/(tabs)/gallery')}>
+        <Pressable onPress={() => router.replace('/')}>
           <Text style={styles.backText}>← Home</Text>
         </Pressable>
       </View>

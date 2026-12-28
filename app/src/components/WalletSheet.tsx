@@ -204,14 +204,6 @@ export function WalletSheet({
 
                   <View style={styles.actionsGrid}>
                     <KairoButton label="Copy address" variant="light" onPress={handleCopy} />
-                    <KairoButton
-                      label="My Gallery ↗"
-                      variant="dark"
-                      onPress={() => {
-                        onClose();
-                        router.push('/(tabs)/gallery');
-                      }}
-                    />
                     {session.admin ? (
                       <KairoButton
                         label="Admin Panel ↗"

@@ -187,9 +187,9 @@ export default function EventDetailScreen() {
             {mintEnded ? (
               <EmptyState
                 title="Minting has closed"
-                message="Existing POAPs remain in their owners’ galleries."
-                actionLabel="View my gallery"
-                onAction={() => router.push('/(tabs)/gallery')}
+                message="Existing POAPs remain in their owners’ collections."
+                actionLabel="View my collection"
+                onAction={() => router.replace('/')}
               />
             ) : event.approval === 'pending' ? (
               <View style={styles.noticeBox}>

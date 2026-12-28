@@ -1,7 +1,7 @@
 import { starredItems } from '../../lib/memory';
 import { Pressable, Reveal } from '../../components/Motion';
 import { useState } from 'react';
-import { RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { CollectionState, openBadge, ui, useCollection } from '../../components/Collection';
@@ -19,7 +19,7 @@ export default function Home() {
   const [recentFor, setRecentFor] = useState('');
   const favorites = starredItems(data?.items || [], stars.keys);
   const pinned = favorites.length > 0 && recentFor !== wallet;
-  const recent = filterCollection(data?.items || [], {}).slice(0, 3);
+  const recent = filterCollection(data?.items || [], {});
   const available = events
     .filter((e) => eventState(e) !== 'Past event')
     .sort((a, b) => a.startsAt - b.startsAt);
@@ -46,14 +46,9 @@ export default function Home() {
           </Text>
         </View>
         <View style={[ui.panel, { backgroundColor: c.lavender }]}>
-          <View style={ui.row}>
-            <Text style={[ui.subtitle, { flex: 1 }]}>
-              {data ? data.total + (data.total === 1 ? ' POAP' : ' POAPs') : 'Collection'}
-            </Text>
-            <Pressable accessibilityRole="button" style={ui.link} onPress={() => router.navigate('/gallery')}>
-              <Text style={ui.action}>View gallery</Text>
-            </Pressable>
-          </View>
+          <Text style={ui.subtitle}>
+            {data ? data.total + (data.total === 1 ? ' POAP' : ' POAPs') : 'Collection'}
+          </Text>
           <CollectionState />
           {!!recent.length && (
             <Reveal>
@@ -71,18 +66,22 @@ export default function Home() {
               ) : (
                 <Text style={ui.meta}>Recently collected</Text>
               )}
-              <View style={[ui.row, { marginTop: 10 }]}>
-                {(pinned ? favorites.slice(0, 3) : recent).map((item) => (
+              <FlatList
+                horizontal
+                key={wallet + (pinned ? '-starred' : '-recent')}
+                data={pinned ? favorites : recent}
+                keyExtractor={(item) => item.contractAddress + ':' + item.tokenId}
+                contentContainerStyle={{ gap: 12, paddingTop: 10 }}
+                renderItem={({ item }) => (
                   <Pressable
-                    key={item.contractAddress + ':' + item.tokenId}
                     accessibilityRole="button"
                     accessibilityLabel={item.title}
                     onPress={() => openBadge(item, wallet)}
                   >
                     <EventArtwork uri={item.image} size={size} />
                   </Pressable>
-                ))}
-              </View>
+                )}
+              />
             </Reveal>
           )}
           {!!data?.pending && <Text style={ui.body}>{data.pending} pending</Text>}

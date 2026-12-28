@@ -75,8 +75,8 @@ export default function ClaimStatusScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.topBar}>
-        <Pressable onPress={() => router.replace('/(tabs)/gallery')} accessibilityRole="button">
-          <Text style={styles.backText}>← Gallery</Text>
+        <Pressable onPress={() => router.replace('/')} accessibilityRole="button">
+          <Text style={styles.backText}>← Home</Text>
         </Pressable>
       </View>
 
@@ -103,7 +103,7 @@ export default function ClaimStatusScreen() {
               <Text style={styles.eventTitle}>{event?.title || `Event #${claim.event_id}`}</Text>
               <Text style={styles.body}>Token #{claim.token_id} confirmed on Sepolia.</Text>
             </Animated.View>
-            <KairoButton label="View my collection" onPress={() => router.replace('/(tabs)/gallery')} />
+            <KairoButton label="View my collection" onPress={() => router.replace('/')} />
             {importContract && claim.token_id ? (
               <KairoButton
                 label="Add to MetaMask"

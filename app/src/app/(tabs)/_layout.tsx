@@ -11,7 +11,6 @@ const destinations = [
   ['index', 'Home', 'M3 11L12 3l9 8v10h-6v-7H9v7H3z'],
   ['events', 'Events', 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M3 10h18 M8 3v4 M16 3v4 M8 15h3'],
   ['mint', 'Mint', 'M12 5v14 M5 12h14'],
-  ['gallery', 'Gallery', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
   [
     'settings',
     'Settings',
