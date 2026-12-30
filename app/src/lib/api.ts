@@ -38,7 +38,7 @@ export class KairoApiError extends Error {
 }
 
 let generation = 0;
-let access: { token: string; expires: number } | undefined;
+let access: { token: string; expires: number; wallet: string } | undefined;
 let refreshing: Promise<string | null> | undefined;
 
 function resetAccess() {
@@ -49,11 +49,14 @@ function resetAccess() {
 
 async function restoreAccess(version: number) {
   const refreshToken = await SecureStore.getItemAsync(SESSION_KEY);
+  if (generation !== version) throw new Error('Session changed.');
   if (!refreshToken || refreshToken === COOKIE_SESSION) return refreshToken;
   const started = Date.now();
-  const result = await apiRequest<{ accessToken: string }>('/auth/refresh', { body: { refreshToken } });
+  const result = await apiRequest<{ accessToken: string; wallet: string }>('/auth/refresh', { body: { refreshToken } });
   if (generation !== version) throw new Error('Session changed.');
-  access = { token: result.accessToken, expires: started + 540000 };
+  if (!result.accessToken || !/^0x[a-f0-9]{40}$/i.test(result.wallet))
+    throw new KairoApiError(502, 'Invalid mobile session response.');
+  access = { token: result.accessToken, expires: started + 540000, wallet: result.wallet };
   return access.token;
 }
 
@@ -80,7 +83,7 @@ async function fetchKairo(path: string, options: RequestInit) {
       const dns = lookupFailed(error);
       const safe =
         options.method === 'GET' ||
-        path === '/auth/challenge' ||
+        (path === '/auth/challenge' && dns && attempt === 0) ||
         (dns && ['/auth/verify', '/auth/refresh'].includes(path));
       if (!safe || options.signal?.aborted || attempt >= 2 || (!dns && !(error instanceof TypeError)))
         throw error;
@@ -164,14 +167,52 @@ export async function apiRequest<T = unknown>(
   }
 }
 
+// The mobile refresh endpoint authenticates the wallet. Return participant
+// access immediately, without waiting for the separate on-chain admin check.
+export async function participantSession(): Promise<KairoSession> {
+  const token = await getAccess();
+  if (!token) throw new KairoApiError(401, 'Sign in to Kairo.');
+  if (token === COOKIE_SESSION) return kairoApi.authMe();
+  if (!access || token !== access.token) throw new Error('Session changed.');
+  return { wallet: access.wallet, admin: false, superAdmin: false, adminUnavailable: true };
+}
+
+// A wallet signature is single-use. Only repeat the session read after verification.
+export async function loadVerifiedSession(wallet: string, read = participantSession): Promise<KairoSession> {
+  let session: KairoSession;
+  try {
+    session = await read();
+  } catch (error) {
+    if (!(error instanceof KairoApiError) || ![408, 502, 503, 504].includes(error.status)) throw error;
+    session = await read();
+  }
+  if (session?.wallet?.toLowerCase() !== wallet.toLowerCase()) {
+    await kairoApi.authLogout().catch(() => {});
+    throw new Error('Sign-in does not match the approved wallet.');
+  }
+  return session;
+}
+
 export const kairoApi = {
   getConfig: () => apiRequest<KairoConfig>('/config'),
   getHealth: () => apiRequest<any>('/health'),
   getEvents: () => apiRequest<KairoEvent[]>('/events'),
   getEvent: (id: number) => apiRequest<KairoEvent>(`/events/${id}`),
 
-  authChallenge: (wallet: string) =>
-    apiRequest<{ id: string; message: string }>('/auth/challenge', { body: { wallet, mobile: true } }),
+  authChallenge: async (wallet?: string) => {
+    // Android can strand a connection when leaving the app for the wallet.
+    // Only retry the unsigned challenge. Never retry a wallet prompt or signature.
+    const request = (timeoutMs: number) =>
+      apiRequest<{ id: string; message: string }>(wallet ? '/auth/challenge' : '/auth/mobile-challenge', {
+        body: wallet ? { wallet, mobile: true } : {}, timeoutMs,
+      });
+    try {
+      return await request(4500);
+    } catch (error) {
+      if (!(error instanceof KairoApiError) || ![0, 408, 502, 503, 504].includes(error.status)) throw error;
+      return request(9000);
+    }
+  },
   authVerify: async (id: string, signature: string, wallet: string) => {
     const result = await apiRequest<{ wallet: string; refreshToken?: string }>('/auth/verify', {
       body: { id, signature },
@@ -182,7 +223,18 @@ export const kairoApi = {
     await SecureStore.setItemAsync(SESSION_KEY, result.refreshToken ?? COOKIE_SESSION);
     resetAccess();
   },
-  authMe: () => apiRequest<KairoSession>('/auth/me'),
+  authMe: async (): Promise<KairoSession> => {
+    const version = generation;
+    const token = await getAccess();
+    try {
+      return await apiRequest<KairoSession>('/auth/me');
+    } catch (error) {
+      // Only repeat this read, never a signature, mint, or other mutation.
+      if (version !== generation || !token || token === COOKIE_SESSION ||
+          !(error instanceof KairoApiError) || error.status !== 401) throw error;
+      return apiRequest<KairoSession>('/auth/me');
+    }
+  },
   authLogout: async () => {
     const refreshToken = await SecureStore.getItemAsync(SESSION_KEY);
     await SecureStore.deleteItemAsync(SESSION_KEY);

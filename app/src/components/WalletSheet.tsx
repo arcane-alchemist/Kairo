@@ -1,6 +1,6 @@
 import { Step } from './Motion';
 import { useReducedMotion } from 'react-native-reanimated';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { getAddress } from 'ethers';
@@ -39,10 +39,11 @@ export function WalletSheet({
 
   const [error, setError] = useState('');
   const still = useReducedMotion();
-  const [step, setStep] = useState<'choose' | 'email' | 'code' | 'approve'>(startPrivy ? 'email' : 'choose');
+  const [step, setStep] = useState<'choose' | 'email' | 'code' | 'finish'>(startPrivy ? 'email' : 'choose');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [address, setAddress] = useState('');
+  const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const clientId = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID;
   const dismiss = () => {
@@ -56,13 +57,14 @@ export function WalletSheet({
     onClose();
   };
 
-  const continuePrivy = async () => {
-    if (busy) return;
+  const continuePrivy = async (otp = code) => {
+    if (submitting.current) return;
     setError('');
     if (!clientId) {
       setError('Privy needs Kairo’s mobile client ID. Use MetaMask while setup is pending.');
       return;
     }
+    submitting.current = true;
     setBusy(true);
     let stage =
       step === 'email' ? 'Code delivery' : step === 'code' ? 'Email verification' : 'Login challenge';
@@ -70,18 +72,24 @@ export function WalletSheet({
       if (step === 'email') {
         await privy.sendCode(clientId, email.trim());
         setStep('code');
-      } else if (step === 'code') {
-        setAddress(getAddress(await privy.verifyCode(email.trim(), code.trim())));
-        setCode('');
-        setStep('approve');
-      } else if (step === 'approve') {
-        const challenge = await kairoApi.authChallenge(address);
+      } else if (step === 'code' || step === 'finish') {
+        let wallet = address;
+        if (step === 'code') {
+          if (!/^\d{6}$/.test(otp)) return;
+          wallet = getAddress(await privy.verifyCode(email.trim(), otp));
+          setAddress(wallet);
+          setCode('');
+          // A network retry after OTP verification must not consume the code again.
+          setStep('finish');
+        }
+        stage = 'Login challenge';
+        const challenge = await kairoApi.authChallenge(wallet);
         stage = 'Wallet signature';
-        const signature = await privy.signLogin(address, challenge.message);
+        const signature = await privy.signLogin(wallet, challenge.message);
         stage = 'Signature verification';
-        await kairoApi.authVerify(challenge.id, signature, address);
+        await kairoApi.authVerify(challenge.id, signature, wallet);
         stage = 'Session check';
-        await completePrivyAuth(address);
+        await completePrivyAuth(wallet);
         setStep('choose');
         setEmail('');
         setAddress('');
@@ -107,6 +115,7 @@ export function WalletSheet({
                 : 'Check your connection and try again.';
       setError((info ? 'Privy ' + info[1] : stage) + ' failed' + reason + '. ' + advice);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -243,11 +252,17 @@ export function WalletSheet({
                       keyboardType="number-pad"
                       autoComplete="one-time-code"
                       maxLength={6}
-                      onChangeText={setCode}
+                      editable={!busy}
+                      hint="Entering the code signs you in with your Privy wallet. No gas fee."
+                      onChangeText={(value) => {
+                        const digits = value.replace(/\D/g, '').slice(0, 6);
+                        setCode(digits);
+                        if (digits.length === 6) void continuePrivy(digits);
+                      }}
                     />
                   ) : (
                     <Text style={styles.subtitle}>
-                      Sign the Kairo login message with {shortAddress(address)} on Sepolia. This costs no gas.
+                      {busy ? 'Signing in with' : 'Finish signing in with'} {shortAddress(address)}.
                     </Text>
                   )}
                   {error ? (
@@ -257,7 +272,7 @@ export function WalletSheet({
                   ) : null}
                   <KairoButton
                     label={
-                      step === 'email' ? 'Send code' : step === 'code' ? 'Verify code' : 'Sign in to Kairo'
+                      step === 'email' ? 'Send code' : step === 'code' ? 'Sign in' : 'Retry sign-in'
                     }
                     loading={busy}
                     disabled={
@@ -265,7 +280,7 @@ export function WalletSheet({
                         ? !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())
                         : step === 'code' && code.length !== 6
                     }
-                    onPress={continuePrivy}
+                    onPress={() => void continuePrivy()}
                   />
                   <KairoButton
                     label={step === 'code' ? 'Change email or resend' : 'Other sign-in options'}
@@ -273,6 +288,7 @@ export function WalletSheet({
                     disabled={busy}
                     onPress={() => {
                       setStep(step === 'code' ? 'email' : 'choose');
+                      setAddress('');
                       setError('');
                       setCode('');
                     }}
@@ -304,7 +320,7 @@ export function WalletSheet({
                     }}
                   />
                   <KairoButton
-                    label="Use MetaMask Mobile"
+                    label="Connect MetaMask"
                     variant="light"
                     loading={walletBusy}
                     onPress={handleMetaMask}

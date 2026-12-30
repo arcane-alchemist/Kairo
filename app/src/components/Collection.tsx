@@ -199,7 +199,7 @@ function Welcome({ browse }: { browse: (value: string) => void }) {
             onPress={() => setSheet(true)}
           />
           <Pressable accessibilityRole="button" disabled={walletBusy} style={ui.link} onPress={signIn}>
-            <Text style={ui.action}>{walletBusy ? walletStep : 'Use MetaMask Mobile'}</Text>
+            <Text style={ui.action}>{walletBusy ? walletStep : 'Connect MetaMask'}</Text>
           </Pressable>
           {walletAction && <KairoButton label={walletAction.label} onPress={walletAction.run} />}
           {walletStep && walletStep !== 'Verifying signature…' && (

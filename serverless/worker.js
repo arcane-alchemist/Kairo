@@ -36,7 +36,9 @@ async function body(request, max = 16384) {
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
   try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
-const mobileStatement = 'Sign in to Kairo and stay signed in on this device until you sign out.';
+const mobileStatement = 'Sign in to Kairo and stay signed in on this device until you sign out or your session expires.';
+const mobileIdleSeconds = 90 * 86400;
+const mobileMaxSeconds = 365 * 86400;
 const newToken = () => crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
 const privateJson = data => Response.json(data, { headers: { 'cache-control': 'no-store' } });
 
@@ -45,8 +47,8 @@ async function user(request, env) {
   if (authorization) {
     const token = authorization.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
     const session = token && await env.DB.prepare(
-      'SELECT wallet FROM mobile_sessions WHERE access_hash=? AND access_expires_at>?'
-    ).bind(await digest(token), now()).first();
+      'SELECT wallet FROM mobile_sessions WHERE access_hash=? AND access_expires_at>? AND refresh_expires_at>? AND absolute_expires_at>?'
+    ).bind(await digest(token), now(), now(), now()).first();
     if (!session) throw new HttpError(401, 'Mobile session expired');
     return session.wallet;
   }
@@ -121,6 +123,20 @@ export function createHandler(chainFactory = connectChain) {
         const {results} = await env.DB.prepare("SELECT e.*,e.cap-COALESCE(SUM(j.status!='failed'),0) AS remaining FROM events e LEFT JOIN claims c ON c.event_id=e.id LEFT JOIN jobs j ON j.id=c.id WHERE e.listed=1 AND e.approval='approved' GROUP BY e.id ORDER BY e.starts_at DESC LIMIT 200").all();
         return json(results.map(row=>({...publicEvent(row),remaining:Math.max(0,row.remaining)})));
       }
+      if (path === '/api/auth/mobile-challenge' && request.method === 'POST') {
+        // MetaMask selects the account after launch. The verified signature identifies it.
+        const id = crypto.randomUUID();
+        const site = env.SITE_ORIGIN || new URL(request.url).origin;
+        const issued = now();
+        const message = [
+          'Kairo mobile sign-in', 'Domain: ' + new URL(site).host, '', mobileStatement, '',
+          'URI: ' + site, 'Chain ID: 11155111', 'Nonce: ' + id.replaceAll('-', ''),
+          'Issued At: ' + new Date(issued * 1000).toISOString(),
+          'Expiration Time: ' + new Date((issued + 600) * 1000).toISOString(),
+        ].join('\n');
+        await env.DB.prepare('INSERT INTO challenges VALUES(?,?,?)').bind(id, message, issued + 600).run();
+        return privateJson({ id, message });
+      }
       if (path === '/api/auth/challenge' && request.method === 'POST') {
         const id = crypto.randomUUID();
         const site = ['localhost','127.0.0.1','[::1]'].includes(url.hostname) ? url.origin : env.SITE_ORIGIN || url.origin;
@@ -142,8 +158,8 @@ export function createHandler(chainFactory = connectChain) {
         if (!consumed) throw new HttpError(401, 'Sign-in request already used');
         const token = newToken();
         if (challenge.message.split('\n')[3] === mobileStatement) {
-          await env.DB.prepare('INSERT INTO mobile_sessions(refresh_hash,wallet) VALUES(?,?)')
-            .bind(await digest(token), wallet).run();
+          await env.DB.prepare('INSERT INTO mobile_sessions(refresh_hash,wallet,refresh_expires_at,absolute_expires_at) VALUES(?,?,?,?)')
+            .bind(await digest(token), wallet, now() + mobileIdleSeconds, now() + mobileMaxSeconds).run();
           return privateJson({ wallet, refreshToken: token });
         }
         await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(await digest(token), wallet, now() + 600).run();
@@ -159,8 +175,8 @@ export function createHandler(chainFactory = connectChain) {
         }
         const accessToken = newToken();
         const row = await env.DB.prepare(
-          'UPDATE mobile_sessions SET access_hash=?, access_expires_at=? WHERE refresh_hash=? RETURNING wallet'
-        ).bind(await digest(accessToken), now() + 600, hash).first();
+          'UPDATE mobile_sessions SET access_hash=?, access_expires_at=?, refresh_expires_at=MIN(absolute_expires_at,?) WHERE refresh_hash=? AND refresh_expires_at>? AND absolute_expires_at>? RETURNING wallet'
+        ).bind(await digest(accessToken), now() + 600, now() + mobileIdleSeconds, hash, now(), now()).first();
         if (!row) throw new HttpError(401, 'Sign in again on this device');
         return privateJson({ wallet: row.wallet, accessToken });
       }

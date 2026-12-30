@@ -36,7 +36,9 @@ class KairoWalletModule : Module() {
       require(!uri.getQueryParameter("p").isNullOrBlank() || !uri.getQueryParameter("id").isNullOrBlank())
       withContext(Dispatchers.Main) {
         val activity = requireNotNull(appContext.currentActivity)
-        activity.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("io.metamask"))
+        val request = Intent(Intent.ACTION_VIEW, uri).setPackage("io.metamask")
+        if (uri.getQueryParameter("id") != null) request.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        activity.startActivity(request)
       }
       true
     }
